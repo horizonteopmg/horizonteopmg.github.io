@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Portal Horizonte</title>
+<style>
+  body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #f4f6f8; color: #1f2933; }
+  main { text-align: center; padding: 24px; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Portal Horizonte</h1>
+  <p id="msg">Abrindo o portal…</p>
+</main>
+<script>
+fetch('link.txt?' + Date.now(), { cache: 'no-store' })
+  .then(function (r) { return r.text(); })
+  .then(function (t) {
+    var url = t.trim();
+    if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/?$/.test(url)) { location.replace(url); return; }
+    throw new Error('link');
+  })
+  .catch(function () {
+    document.getElementById('msg').textContent = 'O portal está fora do ar no momento. Tente de novo em alguns minutos.';
+  });
+</script>
+</body>
+</html>
