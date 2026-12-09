@@ -1,0 +1,884 @@
+'use strict';
+/* Portal Horizonte — front-end (sem dependências externas) */
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const num = v => v == null ? '—' : nf0.format(v);
+const num1 = v => v == null ? '—' : nf1.format(v);
+const pct = (v, d = 1) => v == null || !isFinite(v) ? '—' : (v * 100).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }) + '%';
+const moeda = v => v == null ? '—' : brl.format(v);
+const moeda0 = v => v == null ? '—' : 'R$ ' + nf0.format(v);
+const CORES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
+
+const estado = { me: null, filtros: null, de: '', ate: '', equipe: '' };
+
+/* ------------------------------------------------------------------ API */
+async function api(caminho, opts = {}) {   /* nuvem: nuvem.js responde no lugar do server.py */
+  try { return await nuvem.api(caminho, opts); }
+  catch (e) {
+    if (e.status === 401 && !caminho.startsWith('/api/login')) { estado.me = null; telaLogin(); throw new Error('sessão'); }
+    throw e;
+  }
+}
+const qs = extra => new URLSearchParams({ de: estado.de, ate: estado.ate, equipe: estado.equipe, ...(extra || {}) }).toString();
+function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2600); }
+
+/* ------------------------------------------------------------------ login */
+function telaLogin(msg = '') {
+  $('#raiz').innerHTML = `
+  <div class="login"><form class="login-box" id="f-login" autocomplete="off">
+    <div class="login-logo"><img src="img/logo-escuro.png" alt="Horizonte Logística"></div>
+    <h1>Portal Horizonte</h1>
+    <p>Entre com sua matrícula e sua senha. No primeiro acesso, use o código que o administrador lhe passar.</p>
+    <label class="campo"><span>Matrícula</span><input name="matricula" inputmode="numeric" required autofocus></label>
+    <label class="campo"><span>Senha</span><input name="senha" type="password" maxlength="128" required></label>
+    <div class="erro" id="l-erro">${esc(msg)}</div>
+    <button class="btn full">Entrar</button>
+  </form></div>`;
+  $('#f-login').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target), b = e.target.querySelector('button');
+    b.disabled = true; $('#l-erro').textContent = '';
+    try {
+      const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ matricula: f.get('matricula'), senha: f.get('senha') }) });
+      if (r.criar_senha) return telaSenha(f.get('matricula'), f.get('senha'));
+      await iniciarApp();
+    } catch (err) { $('#l-erro').textContent = err.message; b.disabled = false; }
+  };
+}
+/* Com "atual" é o primeiro acesso (ou código do administrador); sem, é a troca pedida no menu */
+function telaSenha(matricula, atual) {
+  const campo = (n, t, ac) => `<label class="campo"><span>${t}</span><input name="${n}" type="password" maxlength="128" autocomplete="${ac}" required></label>`;
+  $('#raiz').innerHTML = `
+  <div class="login"><form class="login-box" id="f-senha">
+    <div class="login-logo"><img src="img/logo-escuro.png" alt="Horizonte Logística"></div>
+    <h1>${atual ? 'Crie sua senha' : 'Trocar senha'}</h1>
+    <p>Use pelo menos 8 caracteres, com letras e números.${atual ? ' Nos próximos acessos, entre com ela.' : ''}</p>
+    ${atual ? '' : campo('atual', 'Senha atual', 'current-password')}
+    ${campo('nova', 'Senha nova', 'new-password')}${campo('repete', 'Repita a senha nova', 'new-password')}
+    <div class="erro" id="l-erro"></div>
+    <button class="btn full">Salvar e entrar</button>
+    <button type="button" class="btn sec full" id="s-volta" style="margin-top:8px">Voltar</button>
+  </form></div>`;
+  $('#f-senha input').focus();
+  $('#s-volta').onclick = () => atual ? telaLogin() : iniciarApp();
+  $('#f-senha').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target), b = e.target.querySelector('button');
+    if (f.get('nova') !== f.get('repete')) { $('#l-erro').textContent = 'As duas senhas novas estão diferentes.'; return; }
+    b.disabled = true; $('#l-erro').textContent = '';
+    try {
+      await api('/api/login/senha', { method: 'POST', body: JSON.stringify({ matricula, atual: atual || f.get('atual'), nova: f.get('nova') }) });
+      await iniciarApp(); toast('Senha salva');
+    } catch (err) { $('#l-erro').textContent = err.message; b.disabled = false; }
+  };
+}
+
+/* ------------------------------------------------------------------ menu */
+const ic = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  alvo: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  mapa: '<path d="M9 4l6 2 6-2v16l-6 2-6-2-6 2V6z"/><path d="M9 4v16M15 6v16"/>',
+  pessoa: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
+  caixa: '<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/>',
+  caminhao: '<path d="M2 6h12v10H2zM14 10h4l4 3v3h-8z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
+  balanca: '<path d="M12 3v18M5 21h14M6 7h12M6 7l-3 7h6zM18 7l-3 7h6z"/>',
+  fone: '<path d="M5 4h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  lapis: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
+  banco: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  grupo: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c.8-3.5 3-5 6-5s5.2 1.5 6 5M15 15c2.8 0 4.6 1.4 5.5 4"/>',
+  van: '<path d="M4 17H2V7a1 1 0 0 1 1-1h11l4 5 4 1.5V17h-2M8 17h8"/><path d="M13 6v5h5"/><circle cx="6" cy="17.5" r="2"/><circle cx="18" cy="17.5" r="2"/>',
+  cama: '<path d="M3 18V8M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5"/><circle cx="7" cy="11" r="2"/>',
+};
+const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ic[n]}</svg>`;
+
+function itensMenu() {
+  const me = estado.me;
+  const g = [
+    ['Indicadores', [
+      ['home', 'Visão geral', 'home'], ['otif', 'OTIF Geral', 'alvo'], ['otif-td', 'OTIF por TD / Área', 'mapa'],
+      ['supervisor', me.ve_tudo ? 'OTIF por Supervisor' : 'OTIF da minha equipe', 'pessoa'],
+      ['not-delivered', 'Not Delivered', 'caixa'], ['transito', 'Trânsito', 'caminhao'],
+      ['falta-sobra', 'Falta e Sobra', 'balanca'], ['sav', "SAV's", 'fone'], ['agregados', 'Agregados', 'van'], ['pernoites', 'Pernoites', 'cama']]],
+    ['Lançamentos', [['impactos', 'Motivos / Impactos', 'lapis'],
+      ['viagem-agregado', 'Viagem de agregado', 'van'], ['hospedagem', 'Solicitação de hospedagem', 'cama']]],
+  ];
+  if (me.perfil === 1) g.push(['Administração', [['usuarios', 'Usuários e perfis', 'grupo'], ['fontes', 'Fontes de dados', 'banco']]]);
+  return g;
+}
+
+function montarLayout() {
+  const me = estado.me;
+  $('#raiz').innerHTML = `
+  <div class="app" id="app">
+    <aside class="lateral">
+      <div class="marca"><img src="img/logo-escuro.png" alt="Horizonte Logística"></div>
+      <nav class="menu">${itensMenu().map(([t, itens]) => `<h6>${t}</h6>` + itens.map(([r, n, i, tag]) =>
+        `<a href="#${r}" data-r="${r}" class="${tag ? 'breve' : ''}">${svg(i)}<span>${n}</span>${tag ? `<span class="tag">${tag}</span>` : ''}</a>`).join('')).join('')}</nav>
+      <div class="perfil-box"><b>${esc(me.nome)}</b>Matrícula ${esc(me.matricula)}<br>${estado.filtros.atualizado ? `<small>Dados de ${esc(estado.filtros.atualizado)}</small><br>` : ''}
+        <span class="pill">${esc(me.perfil_nome)}${me.equipe ? ' · ' + esc(me.equipe) : ''}</span>
+        <div style="overflow:hidden"><a id="sair">Sair</a><a id="trocar" style="float:left">Trocar senha</a></div></div>
+    </aside>
+    <main class="principal">
+      <header class="topo">
+        <button class="btn sec menu-btn" id="abrir-menu">☰</button>
+        <h2 id="titulo">—</h2>
+        <div class="filtros">
+          <label class="f-data">De <input type="date" id="f-de"></label>
+          <label class="f-data">Até <input type="date" id="f-ate"></label>
+          ${me.ve_tudo ? `<label>Equipe <select id="f-eq"><option value="">Todas</option>${estado.filtros.equipes.map(e => `<option>${esc(e)}</option>`).join('')}</select></label>`
+            : `<span class="chip">Equipe: ${esc(me.equipe || '—')}</span>`}
+        </div>
+      </header>
+      <section class="conteudo" id="conteudo"></section>
+    </main>
+  </div>`;
+  $('#f-de').value = estado.de; $('#f-ate').value = estado.ate;
+  $('#f-de').min = $('#f-ate').min = estado.filtros.data_min || ''; $('#f-de').max = $('#f-ate').max = estado.filtros.data_max || '';
+  const mudou = () => { estado.de = $('#f-de').value; estado.ate = $('#f-ate').value; if ($('#f-eq')) estado.equipe = $('#f-eq').value; rota(); };
+  $('#f-de').onchange = $('#f-ate').onchange = mudou;
+  if ($('#f-eq')) $('#f-eq').onchange = mudou;
+  $('#sair').onclick = async () => { await api('/api/logout', { method: 'POST', body: '{}' }).catch(() => {}); location.hash = ''; telaLogin(); };
+  $('#trocar').onclick = () => telaSenha(me.matricula);
+  $('#abrir-menu').onclick = () => $('#app').classList.toggle('aberto');
+}
+
+/* ------------------------------------------------------------------ componentes */
+const kpi = (t, v, s = '', o = {}) => `<div class="kpi ${o.destaque ? 'destaque' : ''}"><div class="t">${t}</div><div class="v num">${v}</div>
+  ${s ? `<div class="s">${s}</div>` : ''}${o.barra != null ? `<div class="barra"><i style="width:${Math.max(0, Math.min(100, o.barra * 100))}%"></i></div>` : ''}</div>`;
+const painel = (titulo, corpo, cls = 'c6', acoes = '') => `<div class="painel ${cls}"><h3>${titulo}${acoes ? `<span class="acoes">${acoes}</span>` : ''}</h3>${corpo}</div>`;
+
+/* Cores do OTIF — mesmas faixas da formatação condicional do Power BI */
+const OTIF_CORES = { verde: '#28A745', amarelo: '#FAB404', vermelho: '#F1001F' };
+const corOtif = v => v == null ? '#c5ced8' : v >= 0.975 ? OTIF_CORES.verde : v >= 0.5 ? OTIF_CORES.amarelo : OTIF_CORES.vermelho;
+const legOtif = `<div class="leg"><span style="--c:${OTIF_CORES.verde}">≥ 97,5%</span><span style="--c:${OTIF_CORES.amarelo}">50% a 97,49%</span><span style="--c:${OTIF_CORES.vermelho}">&lt; 50%</span></div>`;
+
+function barras(itens, { fmt = num, max, cor = 'var(--s1)', corFn, extra } = {}) {
+  if (!itens.length) return '<div class="vazio">Sem dados no filtro.</div>';
+  const m = max ?? (Math.max(...itens.map(i => i.v || 0), 0) || 1);
+  return `<div class="barras">${itens.map(i => `<div class="l" title="${esc(i.n)}"><span class="n">${esc(i.n)}</span>
+    <span class="b"><i style="width:${(i.v || 0) / m * 100}%;background:${i.c || (corFn ? corFn(i.v) : cor)}"></i></span>
+    <span class="x num">${fmt(i.v)}${extra ? `<small>${extra(i)}</small>` : ''}</span></div>`).join('')}</div>`;
+}
+
+/* Colunas verticais (como o gráfico de colunas do Power BI) */
+function colunas(itens, { fmt = v => pct(v), corFn = corOtif, min = 0 } = {}) {
+  if (!itens.length) return '<div class="vazio">Sem dados no filtro.</div>';
+  const vals = itens.map(i => i.v ?? 0), mx = Math.max(...vals, 0) || 1;
+  const base = Math.min(min, ...vals);
+  const h = v => Math.max(2, ((v ?? 0) - base) / ((mx - base) || 1) * 100);
+  return `<div class="colunas" style="--n:${itens.length}">${itens.map(i => `<div class="col" title="${esc(i.n)}: ${fmt(i.v)}">
+    <span class="cv num">${fmt(i.v)}</span><span class="cb"><i style="height:${h(i.v)}%;background:${corFn(i.v)}"></i></span>
+    <span class="cn">${esc(i.n)}</span></div>`).join('')}</div>`;
+}
+function barrasDuplas(itens, a, b, fmt = moeda) {
+  if (!itens.length) return '<div class="vazio">Sem dados no filtro.</div>';
+  const m = Math.max(...itens.map(i => Math.max(i[a.k] || 0, i[b.k] || 0)), 0) || 1;
+  return `<div class="leg"><span style="--c:${a.c}">${a.n}</span><span style="--c:${b.c}">${b.n}</span></div><div class="barras">${itens.map(i =>
+    `<div class="l"><span class="n" title="${esc(i.k)}">${esc(i.k)}</span><span style="display:grid;gap:2px">
+      <span class="b" style="height:8px"><i style="width:${(i[a.k] || 0) / m * 100}%;background:${a.c}"></i></span>
+      <span class="b" style="height:8px"><i style="width:${(i[b.k] || 0) / m * 100}%;background:${b.c}"></i></span></span>
+      <span class="x num" style="font-size:12px">${fmt(i[a.k])}<br><span style="color:var(--sub)">${fmt(i[b.k])}</span></span></div>`).join('')}</div>`;
+}
+
+function donut(partes, centro = '', sub = '') {
+  const tot = partes.reduce((s, p) => s + (p.v || 0), 0);
+  let ang = -Math.PI / 2, arcos = '';
+  const R = 60, r = 40, cx = 75, cy = 75;
+  if (tot > 0) partes.forEach((p, i) => {
+    const f = (p.v || 0) / tot; if (f <= 0) return;
+    const a2 = ang + f * Math.PI * 2 - (f >= 1 ? 0.0001 : 0), g = f > .5 ? 1 : 0;
+    const P = (rr, a) => `${cx + rr * Math.cos(a)},${cy + rr * Math.sin(a)}`;
+    arcos += `<path d="M${P(R, ang)} A${R},${R} 0 ${g} 1 ${P(R, a2)} L${P(r, a2)} A${r},${r} 0 ${g} 0 ${P(r, ang)}Z" fill="${p.c || CORES[i % 5]}" stroke="#fff" stroke-width="1.5"><title>${esc(p.n)}: ${p.fmt ? p.fmt(p.v) : num1(p.v)}</title></path>`;
+    ang = a2;
+  });
+  return `<div class="donut"><svg viewBox="0 0 150 150">${arcos || `<circle cx="75" cy="75" r="50" fill="none" stroke="#eef2f6" stroke-width="20"/>`}
+    <text x="75" y="76" text-anchor="middle" font-size="18" font-weight="700" fill="var(--txt)">${esc(centro)}</text>
+    <text x="75" y="93" text-anchor="middle" font-size="10" fill="var(--sub)">${esc(sub)}</text></svg>
+    <ul>${partes.map((p, i) => `<li><i style="background:${p.c || CORES[i % 5]}"></i>${esc(p.n)}<b class="num">${p.fmt ? p.fmt(p.v) : num1(p.v)}</b></li>`).join('')}</ul></div>`;
+}
+
+function linha(pontos, fmt = v => pct(v), W = 640) {
+  const vals = pontos.map(p => p.v).filter(v => v != null);
+  if (!vals.length) return '<div class="vazio">Sem dados no filtro.</div>';
+  const H = 220, L = 46, Rm = 24, T = 18, B = 30;
+  let mn = Math.min(...vals), mx = Math.max(...vals);
+  const folga = Math.max((mx - mn) * 0.25, 0.01); mn = Math.max(0, mn - folga); mx = Math.min(1, mx + folga);
+  if (mx === mn) { mx += .01; mn -= .01; }
+  const x = i => L + (pontos.length === 1 ? (W - L - Rm) / 2 : i * (W - L - Rm) / (pontos.length - 1));
+  const y = v => T + (1 - (v - mn) / (mx - mn)) * (H - T - B);
+  const grade = [0, .25, .5, .75, 1].map(f => mn + f * (mx - mn));
+  const pts = pontos.map((p, i) => p.v == null ? null : [x(i), y(p.v), p]).filter(Boolean);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0] + ',' + p[1]).join(' ');
+  return `<div class="linha"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    ${grade.map(g => `<line x1="${L}" x2="${W - Rm}" y1="${y(g)}" y2="${y(g)}" stroke="#eef2f6"/><text x="${L - 6}" y="${y(g) + 4}" text-anchor="end">${fmt(g)}</text>`).join('')}
+    <path d="${d} L${pts[pts.length - 1][0]},${H - B} L${pts[0][0]},${H - B}Z" fill="var(--s1)" opacity=".08"/>
+    <path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2.5"/>
+    ${pts.map(([px, py, p]) => `<circle cx="${px}" cy="${py}" r="4" fill="#fff" stroke="var(--s1)" stroke-width="2"><title>${esc(p.n)}: ${fmt(p.v)}</title></circle>
+      <text x="${px}" y="${py - 9}" text-anchor="middle" style="fill:var(--txt);font-weight:600">${fmt(p.v)}</text>`).join('')}
+    ${pontos.map((p, i) => `<text x="${x(i)}" y="${H - 10}" text-anchor="middle">${esc(p.n)}</text>`).join('')}
+  </svg></div>`;
+}
+
+/* Tabela com busca e ordenação. cols: [{k, t, f(valor,linha), r:bool}] */
+function tabela(id, cols, linhas, { busca = true, limite = 300 } = {}) {
+  const st = { q: '', ord: null, dir: 1 };
+  const render = () => {
+    let ls = linhas;
+    if (st.q) { const q = st.q.toLowerCase(); ls = ls.filter(l => cols.some(c => String(l[c.k] ?? '').toLowerCase().includes(q))); }
+    if (st.ord) ls = [...ls].sort((a, b) => { const x = a[st.ord], y = b[st.ord]; return (x == null) - (y == null) || (x > y ? 1 : x < y ? -1 : 0) * st.dir; });
+    const el = document.getElementById(id); if (!el) return;
+    el.querySelector('tbody').innerHTML = ls.slice(0, limite).map(l => `<tr>${cols.map(c => `<td class="${c.r ? 'r num' : ''}">${c.f ? c.f(l[c.k], l) : esc(l[c.k])}</td>`).join('')}</tr>`).join('')
+      || `<tr><td colspan="${cols.length}" class="vazio">Nenhum registro.</td></tr>`;
+    el.querySelector('.rodape-tab').textContent = `${ls.length} registro(s)${ls.length > limite ? ` · exibindo ${limite}` : ''}`;
+  };
+  setTimeout(() => {
+    const el = document.getElementById(id); if (!el) return;
+    el.querySelectorAll('th').forEach(th => th.onclick = () => { const k = th.dataset.k; st.dir = st.ord === k ? -st.dir : 1; st.ord = k; render(); });
+    const b = el.querySelector('.busca'); if (b) b.oninput = () => { st.q = b.value; render(); };
+    render();
+  });
+  return `<div id="${id}">${busca ? `<input class="busca" placeholder="Buscar…" style="margin-bottom:8px">` : ''}
+    <div class="tab-wrap"><table><thead><tr>${cols.map(c => `<th data-k="${c.k}" class="${c.r ? 'r' : ''}">${c.t}</th>`).join('')}</tr></thead><tbody></tbody></table></div>
+    <div class="rodape-tab"></div></div>`;
+}
+
+/* ------------------------------------------------------------------ páginas */
+const PAG = {};
+
+function kpisOtif(m) {
+  return `<div class="kpis linha compacta" style="--n:9">
+    ${kpi('OTIF', pct(m.otif), '', { destaque: true, barra: m.otif })}
+    ${kpi('VL total', num1(m.vl_total), `${num(m.qt_geral)} NFs`)}
+    ${kpi('VL no prazo', num1(m.vl_no_prazo), `${num(m.qt_entregue)} NFs`)}
+    ${kpi('VL reprogramado', num1(m.vl_reprogramado), `${num(m.qt_reprogramada)} NFs`)}
+    ${kpi('VL devolvido', num1(m.vl_devolvido), `${num(m.qt_devolvida)} NFs`)}
+    ${kpi('VL sinistrado', num1(m.vl_sinistrado), `${num(m.qt_sinistrada)} NFs`)}
+    ${kpi('% Entregue', pct(m.pct_entregue), '', { barra: m.pct_entregue })}
+    ${kpi('% Devolvido', pct(m.pct_devolvido), '', { barra: m.pct_devolvido })}
+    ${kpi('% Reprogramado', pct(m.pct_reprogramado), '', { barra: m.pct_reprogramado })}
+  </div>`;
+}
+/* OTIF por supervisor: barras horizontais, cores do BI, do maior para o menor */
+const barrasSup = lista => legOtif + barras([...lista].sort((a, b) => (b.otif ?? -1) - (a.otif ?? -1)).map(s => ({ n: s.equipe, v: s.otif, s })),
+  { fmt: v => pct(v), max: 1, corFn: corOtif, extra: i => `${num(i.s.qt_geral)} NFs · ${pct(i.s.pct_reprogramado)} reprog.` });
+const colunasBR = porBr => legOtif + colunas(porBr.filter(b => b.otif != null).sort((a, b) => b.otif - a.otif).map(b => ({ n: b.br, v: b.otif })));
+const otifTxt = v => `<b>${pct(v)}</b>`;
+const supCards = (lista) => `<div class="sups">${lista.map(s => `<div class="sup" data-eq="${esc(s.equipe)}">
+  <div class="nome">${esc(s.equipe)}</div><div class="v num">${pct(s.otif)}</div>
+  <div class="s">${num(s.qt_geral)} entregas · ${pct(s.pct_reprogramado)} reprogramado</div></div>`).join('')}</div>`;
+function ligarSupCards() {
+  document.querySelectorAll('.sup[data-eq]').forEach(c => c.onclick = () => { location.hash = 'supervisor/' + encodeURIComponent(c.dataset.eq); });
+}
+
+PAG.home = { t: 'Visão geral', s: 'Consolidado dos indicadores', async r(el) {
+  const d = await api('/api/home?' + qs()), m = d.otif;
+  el.innerHTML = `<div class="kpis linha" style="--n:8">
+      ${kpi('OTIF', pct(m.otif), `${num(m.qt_geral)} entregas`, { destaque: true, barra: m.otif })}
+      ${kpi('% Entregue', pct(m.pct_entregue), '', { barra: m.pct_entregue })}
+      ${kpi('% Devolvido', pct(m.pct_devolvido), '', { barra: m.pct_devolvido })}
+      ${kpi('% Reprogramado', pct(m.pct_reprogramado), '', { barra: m.pct_reprogramado })}
+      ${kpi('NFs sem status', num(d.nf_sem_status), 'Not Delivered em aberto')}
+      ${kpi('Trânsito', num(d.transito_nf), `${num(d.transito_fora_sla)} fora do SLA / atenção`)}
+      ${kpi('Falta', moeda0(d.falta), `Sobra ${moeda0(d.sobra)}`)}
+      ${kpi("SAV's", num(d.sav_total), `${num(d.sav_pendente)} pendente(s)`)}
+    </div>
+    <div class="grade">
+      ${painel('OTIF por supervisor <small>clique para abrir</small>', supCards(d.por_supervisor), 'c12')}
+      ${painel('Tendência do OTIF <small>mês a mês</small>', linha(d.mensal.map(x => ({ n: x.mes, v: x.otif }))), 'c7')}
+      ${painel('Distribuição do volume', donut([
+        { n: 'Entregue no prazo', v: m.vl_no_prazo }, { n: 'Not delivered', v: m.vl_not_delivered, c: 'var(--s2)' },
+        { n: 'Devolvido', v: m.vl_devolvido, c: 'var(--s3)' }, { n: 'Sinistrado', v: m.vl_sinistrado, c: 'var(--s4)' }], pct(m.otif), 'OTIF'), 'c5')}
+    </div>`;
+  ligarSupCards();
+} };
+
+PAG.otif = { t: 'OTIF Geral', s: 'OTIF Logística — base Folhão', async r(el) {
+  const d = await api('/api/otif?' + qs()), m = d.medidas;
+  el.innerHTML = kpisOtif(m) + `<div class="grade">
+    ${painel('OTIF por supervisor <small>do maior para o menor</small>', barrasSup(d.por_supervisor), 'c12')}
+    ${painel('OTIF acumulado do ano <small>por mês de entrega</small>', linha(d.mensal.map(x => ({ n: x.mes, v: x.otif })), undefined, 1200), 'c12')}
+    ${painel('OTIF por BR (carro)', colunasBR(d.por_br), 'c12')}
+    ${painel('Por BR (carro) <small>detalhe</small>', tabela('t-br', [
+      { k: 'br', t: 'BR' }, { k: 'equipe', t: 'Supervisor' }, { k: 'otif', t: 'OTIF', r: 1, f: v => `<span class="chip" style="background:${corOtif(v)}22;color:${v >= 0.5 && v < 0.975 ? '#8a6400' : corOtif(v)}">${pct(v)}</span>` },
+      { k: 'qt_geral', t: 'NFs', r: 1, f: num },
+      { k: 'qt_devolvida', t: 'Devolvidas', r: 1, f: num }, { k: 'qt_reprogramada', t: 'Reprogramadas', r: 1, f: num },
+      { k: 'pct_reprogramado', t: '% Reprog.', r: 1, f: v => pct(v) }], d.por_br), 'c12')}
+  </div>`;
+} };
+
+PAG['otif-td'] = { t: 'OTIF por TD / Área', s: 'Onde estão as reprogramações', async r(el) {
+  const d = await api('/api/otif?' + qs()), m = d.medidas;
+  el.innerHTML = kpisOtif(m) + `<div class="grade">
+    ${painel('OTIF por área <small>do maior para o menor</small>', legOtif + barras([...d.por_area].sort((a, b) => (b.otif ?? -1) - (a.otif ?? -1)).map(a => ({ n: a.area, v: a.otif, q: a.qt })),
+      { fmt: v => pct(v), max: 1, corFn: corOtif, extra: i => `${num(i.q)} NFs` }), 'c12')}
+    ${painel('OTIF por supervisor <small>do maior para o menor</small>', barrasSup(d.por_supervisor), 'c12')}
+    ${painel(`NFs not delivered <small>${num(d.total_not_delivered)} no período</small>`, tabela('t-nd', [
+      { k: 'data', t: 'Entrega' }, { k: 'invoice', t: 'NF' }, { k: 'equipe', t: 'Supervisor' }, { k: 'br', t: 'BR' },
+      { k: 'retail', t: 'Cliente' }, { k: 'cidade', t: 'Cidade' }, { k: 'vol', t: 'VL', r: 1, f: num1 }, { k: 'base', t: 'Base' }, { k: 'motivo', t: 'Motivo' }], d.not_delivered), 'c12')}
+    ${painel('Motivos das NFs not delivered <small>Impactos</small>', barras(d.motivos.map(x => ({ n: x.motivo, v: x.qt })), { cor: 'var(--s3)' }), 'c12')}
+  </div>`;
+} };
+
+PAG.supervisor = { t: 'OTIF por Supervisor', s: '', async r(el, arg) {
+  const me = estado.me;
+  const eqs = estado.filtros.equipes;
+  const eq = me.ve_tudo ? (arg || estado.equipe || eqs[0]) : me.equipe;
+  if (!eq) { el.innerHTML = '<div class="aviso">Seu usuário não está vinculado a uma equipe. Fale com o administrador.</div>'; return; }
+  $('#titulo').innerHTML = `OTIF — ${esc(eq)}<small>OTIF Logística da equipe</small>`;
+  const d = await api('/api/otif?' + qs({ equipe: eq })), m = d.medidas;
+  el.innerHTML = (me.ve_tudo ? `<div class="filtros" style="margin-bottom:12px">${eqs.map(e => `<button class="btn ${e === eq ? '' : 'sec'}" data-eq="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '')
+    + kpisOtif(m) + `<div class="grade">
+    ${painel('OTIF por BR (carro)', colunasBR(d.por_br), 'c12')}
+    ${painel('OTIF mês a mês', linha(d.mensal.map(x => ({ n: x.mes, v: x.otif })), undefined, 1200), 'c12')}
+    ${painel(`NFs not delivered <small>${num(d.total_not_delivered)}</small>`, tabela('t-ndsup', [
+      { k: 'data', t: 'Entrega' }, { k: 'invoice', t: 'NF' }, { k: 'br', t: 'BR' }, { k: 'retail', t: 'Cliente' }, { k: 'cidade', t: 'Cidade' },
+      { k: 'vol', t: 'VL', r: 1, f: num1 }, { k: 'base', t: 'Base' }, { k: 'motivo', t: 'Motivo' }], d.not_delivered), 'c12')}
+  </div>`;
+  el.querySelectorAll('button[data-eq]').forEach(b => b.onclick = () => { location.hash = 'supervisor/' + encodeURIComponent(b.dataset.eq); });
+} };
+
+PAG['not-delivered'] = { t: 'Not Delivered', s: "Bases de NF's sem status por supervisor", async r(el, arg) {
+  const area = arg || '';
+  const d = await api('/api/not-delivered?' + qs({ area }));
+  el.innerHTML = `<div class="filtros" style="margin-bottom:12px"><label>Área <select id="f-area"><option value="">Todas</option>${d.areas.map(a => `<option ${a === area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
+    <span class="chip">Arquivos: ${d.arquivos.map(esc).join(' · ')}</span></div>
+    <div class="kpis">${kpi('NFs sem status', num(d.qt_nf), '', { destaque: true })}${kpi('Volume', num1(d.volume))}${kpi('Com 3+ dias de atraso', num(d.acima_3_dias), 'Medida "QtdNotasAcimaDe10" do BI usa ≥ 3 dias')}</div>
+    <div class="grade">
+      ${painel('Por supervisor', barrasDuplas(d.por_supervisor, { k: 'qt', n: 'NFs', c: 'var(--s1)' }, { k: 'acima_3', n: '3+ dias', c: 'var(--s4)' }, num), 'c6')}
+      ${painel('Por área', barras(d.por_area.map(a => ({ n: a.k, v: a.qt }))), 'c6')}
+      ${painel('Notas', tabela('t-nfs', [
+        { k: 'dias', t: 'Dias atraso', r: 1, f: v => v == null ? '—' : `<span class="chip ${v >= 3 ? 'ru' : 'al'}">${num(v)}</span>` },
+        { k: 'supervisor', t: 'Supervisor' }, { k: 'data', t: 'Entrega' }, { k: 'invoice', t: 'NF' }, { k: 'br', t: 'BR' },
+        { k: 'retail', t: 'Cliente' }, { k: 'cidade', t: 'Cidade' }, { k: 'zv', t: 'ZV' }, { k: 'planta', t: 'Planta' },
+        { k: 'vol', t: 'Volume', r: 1, f: num1 }, { k: 'motivo', t: 'Motivo' }], d.linhas), 'c12')}
+    </div>`;
+  $('#f-area').onchange = e => { location.hash = 'not-delivered/' + encodeURIComponent(e.target.value); };
+} };
+
+PAG.transito = { t: 'Trânsito', s: 'Base Trânsito (reversa)', async r(el, arg) {
+  const aging = arg || '';
+  const d = await api('/api/transito?' + qs({ aging }));
+  el.innerHTML = `<div class="filtros" style="margin-bottom:12px"><label>Aging <select id="f-ag"><option value="">Todos</option>${d.agings.map(a => `<option ${a === aging ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
+    <div class="kpis">${kpi('NFs em trânsito', num(d.qt_nf), '', { destaque: true })}${kpi('Valor total', moeda(d.valor))}</div>
+    <div class="grade">
+      ${painel('Por aging', barras(d.por_aging.map(a => ({ n: a.k, v: a.qt, c: /fora|aten|baixar/i.test(a.k) ? 'var(--s4)' : 'var(--s1)' }))), 'c4')}
+      ${painel('Por supervisor', barras(d.por_supervisor.map(a => ({ n: a.k, v: a.qt }))), 'c4')}
+      ${painel('Por cidade <small>top 15</small>', barras(d.por_cidade.map(a => ({ n: a.k, v: a.qt })), { cor: 'var(--s3)' }), 'c4')}
+      ${painel('Notas', tabela('t-tr', [
+        { k: 'nf_original', t: 'NF original' }, { k: 'origem', t: 'Origem' }, { k: 'destino', t: 'Destino' },
+        { k: 'recebedor', t: 'Recebedor' }, { k: 'cidade', t: 'Cidade' }, { k: 'supervisor', t: 'Supervisor' },
+        { k: 'dias', t: 'Dias', r: 1, f: num }, { k: 'aging', t: 'Aging' }, { k: 'sla', t: 'SLA' }, { k: 'data_entrega', t: 'Entrega' },
+        { k: 'vol', t: 'Volume', r: 1, f: num1 }, { k: 'valor', t: 'Valor', r: 1, f: moeda }, { k: 'devolutiva', t: 'Devolutiva BAT' }], d.linhas), 'c12')}
+    </div>`;
+  $('#f-ag').onchange = e => { location.hash = 'transito/' + encodeURIComponent(e.target.value); };
+} };
+
+PAG['falta-sobra'] = { t: 'Falta e Sobra', s: 'Discrepâncias por carro (BR) e supervisor', async r(el) {
+  const d = await api('/api/falta-sobra?' + qs());
+  const F = { k: 'falta', n: 'Falta', c: 'var(--s4)' }, S = { k: 'sobra', n: 'Sobra', c: 'var(--s1)' };
+  el.innerHTML = `<div class="kpis">${kpi('Falta', moeda(d.falta), '', { destaque: true })}${kpi('Sobra', moeda(d.sobra))}${kpi('Diferença', moeda(d.diferenca), 'Falta − Sobra')}</div>
+    <div class="grade">
+      ${painel('Por supervisor', barrasDuplas(d.por_supervisor, F, S), 'c4')}
+      ${painel('Por carro (BR)', barrasDuplas(d.por_carro.slice(0, 15), F, S), 'c4')}
+      ${painel('Por cidade', barrasDuplas(d.por_cidade.slice(0, 15), F, S), 'c4')}
+      ${painel('Lançamentos', tabela('t-fs', [
+        { k: 'data', t: 'Data PC' }, { k: 'carro', t: 'BR' }, { k: 'cidade', t: 'Cidade' }, { k: 'tipo', t: 'Tipo', f: v => `<span class="chip ${v === 'FALTA' ? 'ru' : 'ok'}">${esc(v)}</span>` },
+        { k: 'valor', t: 'Valor', r: 1, f: moeda }, { k: 'classificacao', t: 'Classificação' }, { k: 'desvio', t: 'Desvio' },
+        { k: 'status', t: 'Status' }, { k: 'aging', t: 'Aging' }, { k: 'coordenador', t: 'Coordenador/GTV' }], d.linhas), 'c12')}
+    </div>`;
+} };
+
+PAG.sav = { t: "SAV's", s: 'Atendimentos em aberto', async r(el) {
+  const d = await api('/api/sav?' + qs());
+  el.innerHTML = `<div class="kpis">${kpi("Total de SAV's", num(d.total), '', { destaque: true })}${kpi('Respondido', num(d.respondido))}${kpi('Pendente', num(d.pendente))}</div>
+    <div class="grade">
+      ${painel('Por classificação', barras(d.por_classificacao.map(a => ({ n: a.k, v: a.qt }))), 'c4')}
+      ${painel('Por supervisor <small>coluna Bairro da planilha</small>', barras(d.por_supervisor.map(a => ({ n: a.k, v: a.qt }))), 'c4')}
+      ${painel('Por tipo de manifestação', barras(d.por_tipo.map(a => ({ n: a.k, v: a.qt })), { cor: 'var(--s3)' }), 'c4')}
+      ${painel('Atendimentos', tabela('t-sav', [
+        { k: 'abertura', t: 'Abertura' }, { k: 'codigo', t: 'Código' }, { k: 'tipo', t: 'Tipo' }, { k: 'pessoa', t: 'Cliente' },
+        { k: 'cidade', t: 'Cidade' }, { k: 'bairro', t: 'Supervisor' }, { k: 'status', t: 'Status' }, { k: 'classificacao', t: 'Classificação' },
+        { k: 'descricao', t: 'Descrição', f: v => `<div style="max-width:420px;white-space:pre-wrap">${esc(v)}</div>` }], d.linhas), 'c12')}
+    </div>`;
+} };
+
+PAG.impactos = { t: 'Motivos / Impactos', s: 'Justificativa das NFs not delivered', async r(el, arg) {
+  const soSem = arg === 'sem';
+  const d = await api('/api/impactos?' + qs({ sem_motivo: soSem ? '1' : '' }));
+  const me = estado.me;
+  const aviso = !d.pode_editar ? '<div class="info">Seu perfil é somente leitura nesta tela.</div>'
+    : me.perfil === 1 ? '<div class="info">Como administrador você pode lançar motivos de qualquer equipe.</div>'
+    : `<div class="info">Você pode lançar e corrigir motivos apenas das NFs da equipe <b>${esc(me.equipe || '—')}</b>.</div>`;
+  el.innerHTML = aviso + `<datalist id="dl-motivos">${d.motivos.map(m => `<option value="${esc(m)}">`).join('')}</datalist>
+    <div class="painel"><h3>NFs not delivered <small>${d.linhas.length} no filtro · o motivo lançado aqui tem prioridade sobre a planilha Motivos1.xlsx</small>
+      <span class="acoes"><a class="btn sec" href="#impactos${soSem ? '' : '/sem'}">${soSem ? 'Mostrar todas' : 'Só sem motivo'}</a>
+      <a class="btn sec" href="/api/impactos/exportar?${qs({ sem_motivo: soSem ? '1' : '' })}">Exportar Excel</a></span></h3>
+    ${tabela('t-imp', [
+      { k: 'data', t: 'Entrega' }, { k: 'invoice', t: 'NF' }, { k: 'equipe', t: 'Supervisor' }, { k: 'br', t: 'BR' }, { k: 'retail', t: 'Cliente' },
+      { k: 'vol', t: 'Vol.', r: 1, f: num1 },
+      { k: 'motivo', t: 'Motivo', f: (v, l) => l.pode_editar ? `<input list="dl-motivos" data-inv="${esc(l.invoice)}" data-c="motivo" value="${esc(v)}" style="min-width:170px">` : esc(v) },
+      { k: 'comentario', t: 'Comentário', f: (v, l) => l.pode_editar ? `<input data-inv="${esc(l.invoice)}" data-c="comentario" value="${esc(v)}" style="min-width:200px">` : esc(v) },
+      { k: 'data_reagendamento', t: 'Reagendamento', f: (v, l) => l.pode_editar ? `<input type="date" data-inv="${esc(l.invoice)}" data-c="data_reagendamento" value="${esc(paraISO(v))}">` : esc(v) },
+      { k: 'origem', t: 'Origem', f: (v, l) => v === 'site' ? `<span class="chip ok" title="${esc(l.usuario)}">site</span>` : v ? `<span class="chip">${esc(v)}</span>` : '' },
+    ], d.linhas, { limite: 400 })}</div>`;
+  el.addEventListener('change', async e => {
+    const i = e.target.closest('input[data-inv]'); if (!i) return;
+    const inv = i.dataset.inv, linha = el.querySelectorAll(`input[data-inv="${CSS.escape(inv)}"]`);
+    const corpo = { invoice: inv }; linha.forEach(x => corpo[x.dataset.c] = x.value);
+    try { await api('/api/impactos', { method: 'POST', body: JSON.stringify(corpo) });
+      const reg = d.linhas.find(l => l.invoice === inv); Object.assign(reg, corpo, { origem: 'site' });
+      toast(`NF ${inv} salva`); } catch (err) { toast(err.message); }
+  });
+} };
+function paraISO(v) { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : (v || ''); }
+
+PAG.usuarios = { t: 'Usuários e perfis', s: 'Importados da QLP — ajuste perfil e equipe', async r(el) {
+  const d = await api('/api/admin/usuarios');
+  const opP = p => `<option value="0">Sem acesso</option>` + Object.entries(d.perfis).map(([k, n]) => `<option value="${k}" ${+k === p ? 'selected' : ''}>${k} · ${n}</option>`).join('');
+  const opE = e => `<option value="">—</option>` + d.equipes.map(x => `<option ${x === e ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const ativos = d.usuarios.filter(u => u.situacao === 'ATIVO' || u.perfil > 0);
+  el.innerHTML = `<div class="info">Perfis automáticos pelo <b>CARGO</b> da QLP (Supervisor de Operações → 2, Analista de Operação/Logística → 3, Assistente de Operações/Logística → 4) e equipe pelo <b>LÍDER IMEDIATO</b>. O que você alterar aqui fica marcado como <b>manual</b> e não é sobrescrito na reimportação. Gerente (5) deve ser definido manualmente.</div>
+    <div class="painel"><h3>Usuários <small>${ativos.length} ativos ou com perfil · ${d.usuarios.length} na QLP</small>
+      <span class="acoes"><button class="btn sec" id="b-imp">Reimportar QLP</button></span></h3>
+    ${tabela('t-usr', [
+      { k: 'matricula', t: 'Matrícula' }, { k: 'nome', t: 'Nome' }, { k: 'cargo', t: 'Cargo' }, { k: 'lider', t: 'Líder imediato' },
+      { k: 'situacao', t: 'Situação' },
+      { k: 'perfil', t: 'Perfil', f: (v, u) => `<select data-m="${esc(u.matricula)}" data-c="perfil">${opP(v)}</select>` },
+      { k: 'equipe', t: 'Equipe', f: (v, u) => `<select data-m="${esc(u.matricula)}" data-c="equipe">${opE(v)}</select>` },
+      { k: 'email', t: 'E-mail', f: (v, u) => `<input type="email" data-mail="${esc(u.matricula)}" value="${esc(v)}" style="min-width:230px">` },
+      { k: 'aprova_hosp', t: 'Aprova hospedagem', f: (v, u) => u.perfil === 1 ? 'sim' : [4, 5].includes(u.perfil) ? `<input type="checkbox" data-ap="${esc(u.matricula)}" ${v ? 'checked' : ''} style="width:auto">` : '' },
+      { k: 'ativo', t: 'Ativo', f: (v, u) => `<input type="checkbox" data-m="${esc(u.matricula)}" data-c="ativo" ${v ? 'checked' : ''} style="width:auto">` },
+      { k: 'senha', t: 'Senha', f: (v, u) => `<span class="chip">${{ propria: 'própria', codigo: 'código gerado', cpf: '1º acesso' }[v] || 'sem senha'}</span>
+        ${u.perfil > 1 ? `<button class="btn sec" data-cod="${esc(u.matricula)}">Gerar código</button>` : ''}` },
+      { k: 'ajuste_manual', t: 'Ajuste', f: v => v ? '<span class="chip al">manual</span>' : '<span class="chip">QLP</span>' },
+    ], ativos, { limite: 1000 })}</div>`;
+  el.addEventListener('change', async e => {
+    const ap = e.target.closest('[data-ap]');
+    if (ap) {
+      try { await api('/api/admin/aprovador', { method: 'POST', body: JSON.stringify({ matricula: ap.dataset.ap, aprova: ap.checked }) });
+        ativos.find(u => u.matricula === ap.dataset.ap).aprova_hosp = ap.checked ? 1 : 0; toast(ap.checked ? 'Agora aprova hospedagens' : 'Não aprova mais hospedagens'); } catch (err) { toast(err.message); }
+      return;
+    }
+    const em = e.target.closest('[data-mail]');
+    if (em) {
+      try { await api('/api/admin/email', { method: 'POST', body: JSON.stringify({ matricula: em.dataset.mail, email: em.value.trim() }) });
+        ativos.find(u => u.matricula === em.dataset.mail).email = em.value.trim(); toast('E-mail salvo'); } catch (err) { toast(err.message); }
+      return;
+    }
+    const x = e.target.closest('[data-m]'); if (!x) return;
+    const m = x.dataset.m, campos = el.querySelectorAll(`[data-m="${CSS.escape(m)}"]`), c = { matricula: m };
+    campos.forEach(f => c[f.dataset.c] = f.type === 'checkbox' ? f.checked : f.value);
+    try { await api('/api/admin/usuario', { method: 'POST', body: JSON.stringify(c) }); const u = ativos.find(u => u.matricula === m); Object.assign(u, c, { perfil: +c.perfil, ajuste_manual: 1 }); toast('Usuário atualizado'); }
+    catch (err) { toast(err.message); rota(); }
+  });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-cod]'); if (!b) return;
+    const u = ativos.find(x => x.matricula === b.dataset.cod);
+    if (!confirm(`Gerar um código para ${u.nome}? A senha atual deixa de valer.`)) return;
+    try {
+      const r = await api('/api/admin/codigo', { method: 'POST', body: JSON.stringify({ matricula: u.matricula }) });
+      u.senha = 'codigo'; b.parentElement.innerHTML = `<b style="user-select:all">${esc(r.codigo)}</b><br><small>vale ${r.horas} h; anote agora</small>`;
+    } catch (err) { toast(err.message); }
+  });
+  $('#b-imp').onclick = async () => { const r = await api('/api/admin/importar', { method: 'POST', body: '{}' }); toast('Pedido enviado: o PC importa a QLP em até 1 minuto'); };
+} };
+
+PAG.fontes = { t: 'Fontes de dados', s: 'Arquivos lidos da pasta "Material para DDS"', async r(el) {
+  const d = await api('/api/admin/fontes');
+  el.innerHTML = `<div class="painel"><h3>Situação das bases<span class="acoes"><button class="btn sec" id="b-rec">Recarregar tudo</button></span></h3>
+    ${tabela('t-f', [{ k: 'fonte', t: 'Fonte' }, { k: 'arquivos', t: 'Arquivos', r: 1 }, { k: 'linhas', t: 'Linhas', r: 1, f: num },
+      { k: 'atualizado', t: 'Última modificação' }, { k: 'obs', t: 'Observação' }], d.fontes, { busca: false })}</div>
+    <div class="info" style="margin-top:14px">O PC confere a pasta a cada minuto e envia para a nuvem o que mudou. Última atualização: <b>${esc(d.atualizado || '—')}</b>. Use "Recarregar tudo" para pedir ao PC que envie tudo de novo.</div>`;
+  $('#b-rec').onclick = async () => { await api('/api/admin/recarregar', { method: 'POST', body: '{}' }); toast('Pedido enviado: o PC relê as planilhas em até 1 minuto'); };
+} };
+
+/* ------------------------------------------------------------------ agregados */
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dBR = v => v ? v.split('-').reverse().join('/') : '';
+/* 1ª quinzena: 01 a 15 · 2ª quinzena: 16 ao fim do mês */
+function datasQuinzena(mes, q) {
+  const [a, m] = mes.split('-').map(Number), fim = iso(new Date(a, m, 0));
+  return { de: q === '2' ? `${mes}-16` : `${mes}-01`, ate: q === '1' ? `${mes}-15` : fim };
+}
+const hoje = iso(new Date());
+const ag = { mes: hoje.slice(0, 7), q: +hoje.slice(8) <= 15 ? '1' : '2', localidade: '', custo: '', dia: hoje };
+Object.assign(ag, datasQuinzena(ag.mes, ag.q));
+const qsAg = () => new URLSearchParams({ de: ag.de, ate: ag.ate, equipe: estado.equipe, localidade: ag.localidade, custo: ag.custo }).toString();
+const opcoes = (lista, sel, vazio) => (vazio != null ? `<option value="">${vazio}</option>` : '') + lista.map(x => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
+
+const filtroAg = d => `<div class="filtros" id="f-ag" style="margin-bottom:14px">
+  <label>Mês <input type="month" data-f="mes" value="${ag.mes}"></label>
+  <label>Quinzena <select data-f="q">${[['1', '1ª (01 a 15)'], ['2', '2ª (16 ao fim)'], ['m', 'Mês inteiro'], ['', 'Por datas']].map(([v, n]) => `<option value="${v}" ${v === ag.q ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+  <label>De <input type="date" data-f="de" value="${ag.de}"></label>
+  <label>Até <input type="date" data-f="ate" value="${ag.ate}"></label>
+  <label>Localidade <select data-f="localidade">${opcoes(d.localidades, ag.localidade, 'Todas')}</select></label>
+  <label>Centro de custo <select data-f="custo">${opcoes(d.custos, ag.custo, 'Todos')}</select></label></div>`;
+function ligarFiltroAg() {
+  $('#f-ag').onchange = e => {
+    const k = e.target.dataset.f; ag[k] = e.target.value;
+    if (k === 'de' || k === 'ate') ag.q = '';
+    else if ((k === 'mes' || k === 'q') && ag.mes && ag.q) Object.assign(ag, datasQuinzena(ag.mes, ag.q));
+    rota();
+  };
+}
+
+PAG.agregados = { t: 'Agregados', s: 'Resumo das viagens de agregado lançadas no site', semData: true, async r(el) {
+  const d = await api('/api/agregados?' + qsAg());
+  const F = { k: 'frete', n: 'Frete pago', c: 'var(--s1)' }, R = { k: 'rem', n: 'Valor Rem BAT', c: 'var(--s2)' };
+  const porFrete = lista => barras(lista.map(x => ({ n: x.k, v: x.frete, q: x.qt })), { fmt: moeda0, extra: i => `${num(i.q)} viagem(ns)` });
+  el.innerHTML = filtroAg(d) + `<div class="kpis linha" style="--n:5">
+      ${kpi('Viagens', num(d.qt), d.sem_km ? `${num(d.sem_km)} sem km informado` : '', { destaque: true })}
+      ${kpi('Frete pago', moeda0(d.frete))}
+      ${kpi('Valor Rem BAT', moeda0(d.rem))}
+      ${kpi('Margem', moeda0(d.margem), `${pct(d.margem_pct)} do Rem BAT`)}
+      ${kpi('Agregados ativos', num(d.ativos), 'placas no período')}
+      ${kpi('Km rodado', num(d.km))}
+      ${kpi('Km extra', num(d.km_extra), `${pct(d.pct_km_extra)} do km rodado`)}
+      ${kpi('Custo por viagem', moeda(d.custo_viagem))}
+      ${kpi('Custo por km', moeda(d.custo_km))}
+      ${kpi('Custo Horizonte', moeda0(d.horizonte_frete), `${num(d.horizonte_qt)} viagem(ns) sem Rem BAT`)}
+    </div>
+    <div class="grade">
+      ${painel('Frete × Rem BAT por quinzena', barrasDuplas(d.por_quinzena, F, R, moeda0), 'c6')}
+      ${painel('Frete × Rem BAT por centro de custo', barrasDuplas(d.por_custo, F, R, moeda0), 'c6')}
+      ${painel('Viagens por dia', colunas(d.por_dia.map(x => ({ n: x.k, v: x.qt })), { fmt: num, corFn: () => 'var(--s1)' }), 'c12 finas')}
+      ${painel('Frete por agregado <small>15 maiores</small>', porFrete(d.por_agregado.slice(0, 15)), 'c6')}
+      ${painel('Km extra por agregado <small>15 maiores</small>', barras([...d.por_agregado].filter(x => x.km_extra).sort((a, b) => b.km_extra - a.km_extra).slice(0, 15).map(x => ({ n: x.k, v: x.km_extra })), { cor: 'var(--s4)', fmt: v => num(v) + ' km' }), 'c6')}
+      ${painel('Frete por localidade', porFrete(d.por_localidade), 'c6')}
+      ${painel('Fiorino × Van', porFrete(d.por_veiculo), 'c6')}
+    </div>`;
+  ligarFiltroAg();
+} };
+
+PAG['viagem-agregado'] = { t: 'Viagem de agregado', s: 'Lançamento das viagens', semData: true, async r(el) {
+  const d = await api('/api/agregados/viagens?' + qsAg()), me = estado.me;
+  const cad = Object.fromEntries(d.cadastro.map(a => [a.placa, a]));
+  const campo = (rot, html, cls = '') => `<label class="campo ${cls}"><span>${rot}</span>${html}</label>`;
+  const semLocal = d.pode_editar && !d.localidades.length;
+  el.innerHTML = filtroAg(d)
+    + d.quinzenas.map(q => `<div class="${q.aberta ? 'info' : 'aviso'}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span><b>${esc(q.nome)}</b>: ${q.no_prazo ? `aberta para lançamento até ${q.prazo}` : q.reaberta ? 'reaberta pelo administrador' : `fechada em ${q.prazo}`}</span>
+      ${me.perfil === 1 && !q.no_prazo ? `<button class="btn sec" data-qzn="${q.qzn}" data-abrir="${q.reaberta ? '' : '1'}">${q.reaberta ? 'Fechar de novo' : 'Reabrir'}</button>` : ''}</div>`).join('')
+    + (!d.pode_editar ? '<div class="info">Seu perfil é somente leitura nesta tela.</div>'
+      : semLocal ? '<div class="aviso">Nenhuma localidade está ligada à sua equipe. Fale com o administrador.</div>' : `
+    <form class="painel" id="f-viagem" autocomplete="off" style="margin-bottom:14px"><h3 id="v-tit">Nova viagem</h3>
+      <input type="hidden" name="id">
+      <div class="form-ag">
+        ${campo('Dia', `<input type="date" name="dia" required value="${ag.dia}">`)}
+        ${campo('Placa', '<input name="placa" required maxlength="8" style="text-transform:uppercase"><div class="sug" id="sug-placa" hidden></div>', 'com-sug')}
+        ${campo('Cod', '<input name="cod" required>')}
+        ${campo('Proprietário', '<input name="proprietario" required>', 'l2')}
+        ${campo('Motorista', '<input name="motorista">', 'l2')}
+        ${campo('Base do agregado', `<select name="base" required>${opcoes(d.bases, '', 'Selecione')}</select>`)}
+        ${campo('Veículo', `<select name="veiculo">${opcoes(d.veiculos, 'FIORINO')}</select>`)}
+        ${campo('Localidade', `<select name="localidade" required>${opcoes(d.localidades, '', 'Selecione')}</select>`)}
+        ${campo('Centro de custo', `<select name="custo" required>${opcoes(d.custos, '', 'Selecione')}</select>`)}
+        ${campo('Km inicial', '<input type="number" name="km_inicial" min="0" step="any">')}
+        ${campo('Km final', '<input type="number" name="km_final" min="0" step="any">')}
+        ${campo('Km rodado', '<input name="km_rodado" readonly tabindex="-1">')}
+        ${campo('Km extra', '<input name="km_extra" readonly tabindex="-1">')}
+        ${campo('Obs', '<input name="obs" maxlength="300">', 'l2')}
+        <label class="marca-op"><input type="checkbox" name="van500"> Van (diária de R$ 500)</label>
+        <label class="marca-op" id="op-segunda" hidden><input type="checkbox" name="segunda"> <span></span></label>
+      </div>
+      <div class="info" id="v-aviso" hidden></div>
+      <div class="totais-ag"><span>Diária <b id="p-diaria">—</b></span><span>Frete Spot <b id="p-frete">—</b></span><span>Valor Rem BAT <b id="p-rem">—</b></span>
+        <span class="acoes"><button type="button" class="btn sec" id="v-limpar">Limpar</button> <button class="btn" id="v-salvar">Salvar viagem</button></span></div>
+    </form>`)
+    + painel(`Viagens lançadas <small>${dBR(ag.de)} a ${dBR(ag.ate)}</small>`, tabela('t-vag', [
+      { k: 'id', t: '', f: (v, l) => l.pode_editar ? `<button class="btn sec mini" data-ed="${v}">Editar</button> <button class="btn sec mini" data-ex="${v}">Excluir</button>` : '' },
+      { k: 'dia', t: 'Dia', f: dBR }, { k: 'placa', t: 'Placa', f: (v, l) => esc(v) + (l.segunda ? ' <span class="chip al">2ª viagem</span>' : '') },
+      { k: 'motorista', t: 'Motorista' }, { k: 'localidade', t: 'Localidade' }, { k: 'custo', t: 'Custo' },
+      { k: 'diaria', t: 'Diária', r: 1, f: moeda }, { k: 'km_rodado', t: 'Km', r: 1, f: v => v == null ? '<span class="chip al">sem km</span>' : num(v) }, { k: 'km_extra', t: 'Km extra', r: 1, f: num },
+      { k: 'frete', t: 'Frete', r: 1, f: moeda }, { k: 'rem', t: 'Rem BAT', r: 1, f: moeda }, { k: 'obs', t: 'Obs' }, { k: 'usuario', t: 'Lançado por' }],
+      d.linhas, { limite: 1000 }), 'c12', `<a class="btn sec" href="#agregados-cadastro">Cadastro de agregados</a><a class="btn sec" href="/api/agregados/exportar?${qsAg()}">Exportar Excel</a>`);
+  ligarFiltroAg();
+
+  const post = (acao, c) => api('/api/agregados/' + acao, { method: 'POST', body: JSON.stringify(c) });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    try {
+      if (b.dataset.qzn) { await post('quinzena', { qzn: b.dataset.qzn, abrir: !!b.dataset.abrir }); rota(); }
+      else if (b.dataset.ex) {
+        const l = d.linhas.find(x => x.id === +b.dataset.ex);
+        if (confirm(`Excluir a viagem de ${dBR(l.dia)} da placa ${l.placa}?`)) { await post('excluir', { id: l.id }); toast('Viagem excluída'); rota(); }
+      } else if (b.dataset.ed) editar(d.linhas.find(x => x.id === +b.dataset.ed));
+    } catch (err) { toast(err.message); }
+  });
+
+  const f = $('#f-viagem'); if (!f) return;
+  const c = f.elements, norm = v => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let seq = 0, espera, autoMot = '';
+  const ler = () => Object.fromEntries([...c].filter(x => x.name).map(x => [x.name, x.type === 'checkbox' ? x.checked : x.value]));
+  function aplicaPlaca() {
+    const p = norm(c.placa.value), a = cad[p], cheia = p.length === 7;
+    for (const k of ['cod', 'proprietario']) { if (a) c[k].value = a[k]; else if (c[k].readOnly) c[k].value = ''; c[k].readOnly = !!a; }
+    if (a) { c.veiculo.value = a.veiculo; c.base.value = a.base; } else if (c.veiculo.disabled) c.base.value = '';
+    c.veiculo.disabled = !!a; c.base.disabled = !!(a && a.base);
+    c.van500.checked = !!(a && a.van500);
+    if (!c.motorista.value || c.motorista.value === autoMot) c.motorista.value = autoMot = a ? a.proprietario : '';
+    c.localidade.value = a && d.localidades.includes(a.base) ? a.base : '';
+    const av = $('#v-aviso'); av.hidden = !cheia || !!(a && a.base);
+    av.textContent = a ? 'Esta placa está sem base no cadastro. Selecione a base: ela fica gravada ao salvar a viagem.'
+      : 'Placa nova. Preencha código, proprietário, base e veículo: o agregado é cadastrado ao salvar a viagem.';
+  }
+  /* lista de placas: só as que começam com o que foi digitado */
+  const sug = $('#sug-placa'); let pos = -1;
+  const sugerir = () => {
+    const p = norm(c.placa.value), ls = d.cadastro.filter(a => a.placa.startsWith(p)).sort((a, b) => a.placa < b.placa ? -1 : 1);
+    sug.innerHTML = ls.map(a => `<div data-placa="${esc(a.placa)}"><b>${esc(a.placa)}</b> ${esc(a.proprietario)}</div>`).join('');
+    sug.hidden = !ls.length || !!cad[p]; sug.scrollTop = 0; pos = -1;
+  };
+  const escolher = p => { c.placa.value = p; c.placa.dispatchEvent(new Event('input', { bubbles: true })); };
+  c.placa.addEventListener('input', sugerir); c.placa.onfocus = sugerir; c.placa.onblur = () => { sug.hidden = true; };
+  sug.onmousedown = e => { e.preventDefault(); const i = e.target.closest('[data-placa]'); if (i) escolher(i.dataset.placa); };
+  c.placa.onkeydown = e => {
+    if (sug.hidden) return;
+    const it = [...sug.children];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); it[pos]?.classList.remove('sel');
+      pos = (pos + (e.key === 'ArrowDown' ? 1 : pos < 0 ? 0 : -1) + it.length) % it.length;
+      it[pos].classList.add('sel'); it[pos].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') { e.preventDefault(); const i = it[pos] || (it.length === 1 && it[0]); if (i) escolher(i.dataset.placa); }
+    else if (e.key === 'Escape') sug.hidden = true;
+  };
+  async function previa() {
+    const n = ++seq, corpo = ler();
+    const limpa = () => { $('#op-segunda').hidden = true; c.segunda.checked = false; ['diaria', 'frete', 'rem'].forEach(k => $('#p-' + k).textContent = '—'); };
+    const ini = c.km_inicial.value, fim = c.km_final.value, menor = ini !== '' && fim !== '' && +fim < +ini;
+    c.km_final.setCustomValidity(menor ? 'O km final não pode ser menor que o inicial.' : '');
+    if (menor || !corpo.dia) { c.km_rodado.value = c.km_extra.value = ''; return limpa(); }
+    try {
+      const r = await post('previa', corpo); if (n !== seq || !f.isConnected) return;
+      c.km_rodado.value = r.km_rodado ?? ''; c.km_extra.value = r.km_rodado == null ? '' : r.km_extra;
+      if (norm(corpo.placa).length !== 7 || !c.base.value) return limpa();   // os km já aparecem; os valores esperam a placa
+      ['diaria', 'frete', 'rem'].forEach(k => $('#p-' + k).textContent = moeda(r[k]));
+      if (!corpo.custo) $('#p-rem').textContent = 'selecione o custo';
+      const op = $('#op-segunda'), repete = r.outras_no_dia > 0;
+      if (repete && op.hidden && !corpo.id) c.segunda.checked = true;
+      if (!repete) c.segunda.checked = false;
+      op.hidden = !repete; op.querySelector('span').textContent = `Segunda viagem (a placa já tem ${r.outras_no_dia} neste dia)`;
+      $('#v-salvar').disabled = !r.quinzena.aberta;
+      $('#v-salvar').textContent = r.quinzena.aberta ? (corpo.id ? 'Salvar alteração' : 'Salvar viagem') : 'Quinzena fechada';
+    } catch (err) { if (n === seq) { limpa(); toast(err.message); } }
+  }
+  f.oninput = e => { if (e.target.name === 'placa') aplicaPlaca(); if (e.target.name === 'base' && !c.localidade.value && d.localidades.includes(c.base.value)) c.localidade.value = c.base.value; clearTimeout(espera); espera = setTimeout(previa, 250); };
+  function editar(l) {
+    c.placa.value = l.placa; aplicaPlaca();
+    for (const k of ['id', 'dia', 'motorista', 'localidade', 'custo', 'obs']) c[k].value = l[k] ?? '';
+    c.km_inicial.value = l.km_inicial ?? ''; c.km_final.value = l.km_final ?? ''; c.van500.checked = !!l.van500; c.segunda.checked = !!l.segunda; $('#op-segunda').hidden = !l.segunda;
+    $('#v-tit').textContent = `Editando viagem de ${dBR(l.dia)} · ${l.placa}`;
+    f.scrollIntoView({ block: 'center' }); previa();
+  }
+  $('#v-limpar').onclick = () => rota();
+  f.onsubmit = async e => {
+    e.preventDefault(); const b = $('#v-salvar'); b.disabled = true;
+    try {
+      const r = await post('viagem', ler()); ag.dia = c.dia.value;
+      toast(`Viagem salva: frete ${moeda(r.frete)}`); rota();
+    } catch (err) { toast(err.message); b.disabled = false; }
+  };
+} };
+
+PAG['agregados-cadastro'] = { t: 'Cadastro de agregados', s: 'Placas, proprietários e bases', semData: true, async r(el) {
+  const d = await api('/api/agregados/cadastro');
+  el.innerHTML = `<div style="margin-bottom:12px"><a class="btn sec" style="text-decoration:none" href="#viagem-agregado">← Viagem de agregado</a></div>`
+    + (d.pode_incluir ? `<form class="painel" id="f-cad" autocomplete="off" style="margin-bottom:14px"><h3>Novo agregado</h3><div class="form-ag">
+      <label class="campo"><span>Placa</span><input name="placa" required maxlength="8" style="text-transform:uppercase"></label>
+      <label class="campo"><span>Cod</span><input name="cod" required></label>
+      <label class="campo l2"><span>Proprietário</span><input name="proprietario" required></label>
+      <label class="campo"><span>Base</span><select name="base" required>${opcoes(d.bases, '', 'Selecione')}</select></label>
+      <label class="campo"><span>Veículo</span><select name="veiculo">${opcoes(d.veiculos, 'FIORINO')}</select></label>
+      <label class="marca-op"><input type="checkbox" name="van500"> Van (diária de R$ 500)</label>
+      </div><button class="btn">Salvar agregado</button></form>` : '')
+    + painel(`Agregados <small>${d.linhas.length} placas</small>`, tabela('t-cad', [
+      { k: 'placa', t: 'Placa' }, { k: 'cod', t: 'Cod' }, { k: 'proprietario', t: 'Proprietário' },
+      { k: 'base', t: 'Base', f: v => v ? esc(v) : '<span class="chip al">sem base</span>' }, { k: 'veiculo', t: 'Veículo' },
+      { k: 'van500', t: 'Diária 500', f: v => v ? '<span class="chip ok">sim</span>' : '' },
+      { k: 'atualizado_em', t: '', f: (v, l) => d.adm || (d.pode_incluir && !l.base) ? `<button class="btn sec mini" data-p="${esc(l.placa)}">Editar</button>` : '' }], d.linhas, { limite: 1000 }), 'c12');
+  const f = $('#f-cad'); if (!f) return;
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-p]'); if (!b) return;
+    const a = d.linhas.find(x => x.placa === b.dataset.p);
+    for (const k of ['placa', 'cod', 'proprietario', 'base', 'veiculo']) f.elements[k].value = a[k];
+    f.elements.van500.checked = !!a.van500; f.querySelector('h3').textContent = 'Editar agregado'; f.scrollIntoView({ block: 'center' });
+  });
+  f.onsubmit = async e => {
+    e.preventDefault(); const c = Object.fromEntries(new FormData(f)); c.van500 = f.elements.van500.checked;
+    try { const a = await api('/api/agregados/cadastro', { method: 'POST', body: JSON.stringify(c) }); toast(`Agregado ${a.placa} salvo`); rota(); }
+    catch (err) { toast(err.message); }
+  };
+} };
+
+/* ------------------------------------------------------------------ pernoites */
+const pn = { mes: hoje.slice(0, 7), base: '', status: '', rasc: null };
+Object.assign(pn, datasQuinzena(pn.mes, 'm'));
+const qsPn = extra => new URLSearchParams({ de: pn.de, ate: pn.ate, equipe: estado.equipe, base: pn.base, ...(extra || {}) }).toString();
+const ST_PN = { SOLICITADA: ['Aguardando aprovação', 'al'], APROVADA: ['Aprovada', 'ok'], RECUSADA: ['Recusada', 'ru'] };
+const filtroPn = (d, comStatus) => `<div class="filtros" id="f-pn" style="margin-bottom:14px">
+  <label>Mês <input type="month" data-f="mes" value="${pn.mes}"></label>
+  <label>De <input type="date" data-f="de" value="${pn.de}"></label><label>Até <input type="date" data-f="ate" value="${pn.ate}"></label>
+  <label>Base <select data-f="base">${opcoes(d.bases, pn.base, 'Todas')}</select></label>
+  ${comStatus ? `<label>Situação <select data-f="status"><option value="">Todas</option>${Object.entries(ST_PN).map(([k, [n]]) => `<option value="${k}" ${k === pn.status ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}</div>`;
+function ligarFiltroPn() {
+  $('#f-pn').onchange = e => {
+    const k = e.target.dataset.f; pn[k] = e.target.value;
+    if (k === 'mes' && pn.mes) Object.assign(pn, datasQuinzena(pn.mes, 'm'));
+    rota();
+  };
+}
+
+PAG.pernoites = { t: 'Pernoites', s: 'Hospedagens aprovadas', semData: true, async r(el) {
+  const d = await api('/api/pernoites?' + qsPn());
+  const H = { k: 'hospedagem', n: 'Hospedagem', c: 'var(--s1)' }, D = { k: 'diarias', n: 'Diárias', c: 'var(--s2)' };
+  const custo = (lista, n = 15) => barras(lista.slice(0, n).map(x => ({ n: x.k, v: x.total, q: x.pernoites })), { fmt: moeda0, extra: i => `${num(i.q)} pernoite(s)` });
+  el.innerHTML = filtroPn(d) + `<div class="kpis linha" style="--n:5">
+      ${kpi('Pernoites', num(d.pernoites), `${num(d.qt)} hospedagens`, { destaque: true })}
+      ${kpi('Valor total', moeda0(d.total))}
+      ${kpi('Hospedagem', moeda0(d.hospedagem), d.sem_valor ? `${num(d.sem_valor)} sem valor informado` : '')}
+      ${kpi('Diárias', moeda0(d.diarias))}
+      ${kpi('Hospedagem por pernoite', moeda(d.por_noite))}
+      ${kpi('Funcionários', num(d.funcionarios))}
+      ${kpi('Cidades', num(d.cidades_qt))}
+      ${kpi('Custo por funcionário', moeda(d.funcionarios ? d.total / d.funcionarios : null))}
+      ${kpi('Maior cidade', d.por_cidade[0] ? esc(d.por_cidade[0].k.split('/')[0]) : '—', d.por_cidade[0] ? moeda0(d.por_cidade[0].total) : '')}
+      ${kpi('Aguardando aprovação', num(d.pendentes))}
+    </div><div class="grade">
+      ${painel('Hospedagem × diárias por mês', barrasDuplas(d.por_mes, H, D, moeda0), 'c6')}
+      ${painel('Custo por supervisor', custo(d.por_equipe), 'c6')}
+      ${painel('Pernoites por dia de entrada', colunas(d.por_dia.map(x => ({ n: x.k, v: x.pernoites })), { fmt: num, corFn: () => 'var(--s1)' }), 'c12 finas')}
+      ${painel('Custo por cidade <small>15 maiores</small>', custo(d.por_cidade), 'c6')}
+      ${painel('Hospedagem por hotel <small>15 maiores, sem diárias</small>', barras([...d.por_hotel].sort((a, b) => b.hospedagem - a.hospedagem).slice(0, 15).map(x => ({ n: x.k, v: x.hospedagem, m: x.por_noite })), { fmt: moeda0, extra: i => `${moeda0(i.m)} por noite` }), 'c6')}
+      ${painel('Custo por funcionário <small>15 maiores</small>', custo(d.por_funcionario), 'c6')}
+      ${painel('Custo por base', custo(d.por_base), 'c6')}
+    </div>`;
+  ligarFiltroPn();
+} };
+
+PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Pedido, aprovação e valores', semData: true, async r(el) {
+  const d = await api('/api/pernoites/lista?' + qsPn({ status: pn.status })), me = estado.me, adm = d.aprova;
+  const campo = (rot, html, cls = '') => `<label class="campo ${cls}"><span>${rot}</span>${html}</label>`;
+  const dl = (id, lista) => `<datalist id="${id}">${lista.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+  el.innerHTML = filtroPn(d, true) + (!d.pode_solicitar && !adm ? '<div class="info">Seu perfil é somente leitura nesta tela.</div>' : `
+    ${d.pode_solicitar ? '' : '<div class="info">Você aprova hospedagens. Clique em <b>Analisar</b> para informar hotel e valor e aprovar.</div>'}
+    <form class="painel" id="f-hosp" ${d.pode_solicitar ? '' : 'hidden'} autocomplete="off" style="margin-bottom:14px"><h3 id="h-tit">Nova solicitação</h3>
+      ${dl('dl-func', d.funcionarios.map(f => f.nome))}${dl('dl-cid', d.cidades)}<datalist id="dl-hot"></datalist><input type="hidden" name="id">
+      <div class="form-ag">
+        ${campo('Funcionário', '<input name="funcionario" list="dl-func" required>', 'l2')}
+        ${campo('Matrícula', '<input name="matricula" required>')}
+        ${campo('BR', '<input name="br">')}
+        ${campo('Base', `<select name="base" required>${opcoes(d.bases, '', 'Selecione')}</select>`)}
+        ${campo('Supervisor', adm ? `<select name="equipe" required>${opcoes(d.equipes, '', 'Selecione')}</select>` : `<input name="equipe" value="${esc(me.equipe)}" readonly>`)}
+        ${campo('Entrada', '<input type="date" name="entrada" required>')}
+        ${campo('Pernoites', '<input type="number" name="pernoites" min="1" max="60" value="1" required>')}
+        ${campo('Cidade do pernoite', '<input name="cidade" list="dl-cid" required>', 'l2')}
+        ${campo('Hotel', '<input name="hotel" list="dl-hot">', 'l2')}
+        ${adm ? campo('Hospedagem (R$)', '<input type="number" name="hospedagem" min="0" step="0.01">') + campo('Diárias (R$)', '<input type="number" name="diarias" min="0" step="0.01">') : ''}
+        ${campo('Observação', '<input name="obs" maxlength="300">', 'l2')}
+      </div>
+      <div class="totais-ag"><span id="h-dica">Ao enviar, o solicitante e o aprovador recebem um e-mail.</span><span class="acoes"><button type="button" class="btn sec" id="h-limpar">Limpar</button>
+        <button class="btn sec" id="h-salvar" value="">Enviar solicitação</button> ${adm ? '<button class="btn" id="h-aprovar" value="1" hidden>Salvar e aprovar</button>' : ''}</span></div>
+    </form>`)
+    + painel(`Solicitações <small>entrada de ${dBR(pn.de)} a ${dBR(pn.ate)}</small>`, tabela('t-hosp', [
+      { k: 'id', t: '', f: (v, l) => (l.pode_editar ? `<button class="btn sec mini" data-ed="${v}">${adm && l.status === 'SOLICITADA' ? 'Analisar' : 'Editar'}</button> ` : '')
+        + (adm && l.status === 'SOLICITADA' ? `<button class="btn sec mini" data-rec="${v}">Recusar</button> ` : '') + (l.pode_excluir ? `<button class="btn sec mini" data-ex="${v}">Excluir</button>` : '') },
+      { k: 'status', t: 'Situação', f: (v, l) => `<span class="chip ${ST_PN[v][1]}" title="${esc(l.motivo || '')}">${ST_PN[v][0]}</span>` },
+      { k: 'entrada', t: 'Entrada', f: dBR }, { k: 'funcionario', t: 'Funcionário' }, { k: 'equipe', t: 'Supervisor' }, { k: 'cidade', t: 'Cidade' },
+      { k: 'hotel', t: 'Hotel' }, { k: 'pernoites', t: 'Pernoites', r: 1, f: num },
+      { k: 'hospedagem', t: 'Hospedagem', r: 1, f: v => v == null ? '<span class="chip al">sem valor</span>' : moeda(v) },
+      { k: 'diarias', t: 'Diárias', r: 1, f: moeda }, { k: 'total', t: 'Total', r: 1, f: moeda },
+      { k: 'solicitado_em', t: 'Solicitada em', f: v => v ? `${dBR(v.slice(0, 10))} ${v.slice(11, 16)}` : '<span class="chip">planilha</span>' }, { k: 'solicitante_nome', t: 'Solicitante' },
+      { k: 'email_status', t: 'E-mail', f: (v, l) => l.origem === 'planilha' ? '' : !v ? '<span class="chip al" title="Nenhum e-mail cadastrado para o solicitante e o aprovador">sem destinatário</span>'
+        : `<span class="chip ${v === 'enviado' ? 'ok' : v === 'erro' ? 'ru' : 'al'}" title="${esc(l.email_erro || '')}">${v === 'fila' ? 'na fila' : v}</span>${me.perfil === 1 && v === 'erro' ? ` <button class="btn sec mini" data-mail="${l.email_id}">Reenviar</button>` : ''}` },
+      { k: 'obs', t: 'Obs' }], d.linhas, { limite: 1000 }), 'c12', `<a class="btn sec" href="/api/pernoites/exportar?${qsPn()}">Exportar Excel</a>`);
+  ligarFiltroPn();
+
+  const post = (acao, c) => api('/api/pernoites/' + acao, { method: 'POST', body: JSON.stringify(c) });
+  const acha = v => d.linhas.find(x => x.id === +v);
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    try {
+      if (b.dataset.ed) editar(acha(b.dataset.ed));
+      else if (b.dataset.rec) {
+        const m = prompt('Motivo da recusa:'); if (m === null) return;
+        await post('decidir', { id: b.dataset.rec, aprovar: false, motivo: m }); toast('Solicitação recusada'); rota();
+      } else if (b.dataset.ex) {
+        const l = acha(b.dataset.ex);
+        if (confirm(`Excluir a hospedagem de ${l.funcionario} em ${dBR(l.entrada)}?`)) { await post('excluir', { id: l.id }); toast('Hospedagem excluída'); rota(); }
+      } else if (b.dataset.mail) { await post('reenviar', { id: b.dataset.mail }); toast('E-mail voltou para a fila'); rota(); }
+    } catch (err) { toast(err.message); }
+  });
+
+  const f = $('#f-hosp'); if (!f) return;
+  const c = f.elements, cad = Object.fromEntries(d.funcionarios.map(x => [x.nome.toUpperCase().trim(), x]));
+  function aplicaFunc() {
+    const a = cad[c.funcionario.value.toUpperCase().trim()];
+    for (const k of ['matricula', 'br', 'base', 'equipe']) {
+      if (a) c[k].value = a[k];
+      if (!adm && k !== 'equipe') { if (k === 'base') c[k].disabled = !!a; else c[k].readOnly = !!a; }
+    }
+  }
+  const hoteis = () => { $('#dl-hot').innerHTML = d.hoteis.filter(h => !c.cidade.value || h.cidade === c.cidade.value).map(h => `<option value="${esc(h.hotel)}">`).join(''); };
+  f.oninput = e => {
+    if (e.target.name === 'funcionario') aplicaFunc();
+    if (e.target.name === 'cidade') hoteis();
+    if (adm && e.target.name === 'pernoites') c.diarias.value = c.pernoites.value * d.valor_diaria || '';
+  };
+  function preencher(l) {
+    for (const k of ['id', 'funcionario', 'matricula', 'br', 'base', 'equipe', 'entrada', 'pernoites', 'cidade', 'hotel', 'hospedagem', 'diarias', 'obs']) if (c[k] && k in l) c[k].value = l[k] ?? '';
+    hoteis();
+  }
+  function editar(l) {
+    f.hidden = false; preencher(l); $('#h-tit').textContent = `${adm && l.status === 'SOLICITADA' ? 'Analisando' : 'Editando'} solicitação nº ${l.id}`;
+    $('#h-dica').textContent = ''; $('#h-salvar').textContent = 'Salvar'; if (adm) $('#h-aprovar').hidden = l.status === 'APROVADA';
+    f.scrollIntoView({ block: 'center' });
+  }
+  // depois de enviar, repete entrada, cidade e hotel: o ajudante costuma ir para o mesmo lugar
+  if (pn.rasc) { preencher(pn.rasc); pn.rasc = null; } else { c.entrada.value = hoje; hoteis(); }
+  if (adm && !c.diarias.value) c.diarias.value = c.pernoites.value * d.valor_diaria;
+  $('#h-limpar').onclick = () => rota();
+  f.onsubmit = async e => {
+    e.preventDefault(); const aprovar = e.submitter?.value === '1', corpo = {};
+    [...c].filter(x => x.name).forEach(x => { corpo[x.name] = x.value; });
+    f.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    try {
+      const r = await post('salvar', corpo);
+      if (aprovar) await post('decidir', { id: r.id, aprovar: true });
+      if (!corpo.id) pn.rasc = { entrada: corpo.entrada, cidade: corpo.cidade, hotel: corpo.hotel, pernoites: corpo.pernoites };
+      toast(aprovar ? 'Hospedagem aprovada' : corpo.id ? 'Hospedagem salva' : `Solicitação nº ${r.id} enviada`); rota();
+    } catch (err) { toast(err.message); f.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
+  };
+} };
+
+/* ------------------------------------------------------------------ roteamento */
+async function rota() {
+  if (!estado.me) return;
+  const [r, arg] = (location.hash.slice(1) || 'home').split('/');
+  const nome = PAG[r] && !(['usuarios', 'fontes'].includes(r) && estado.me.perfil !== 1) ? r : 'home';
+  document.querySelectorAll('.menu a').forEach(a => a.classList.toggle('ativo', a.dataset.r === nome));
+  $('#app')?.classList.remove('aberto');
+  const p = PAG[nome];
+  $('#app')?.classList.toggle('sem-data', !!p.semData);   // página com filtro de período próprio
+  $('#titulo').innerHTML = `${esc(p.t)}<small>${esc(p.s)}</small>`;
+  const el = $('#conteudo');
+  const novo = el.cloneNode(false); el.replaceWith(novo);   // remove listeners da página anterior
+  novo.innerHTML = '<div class="carregando">Carregando dados…</div>';
+  try { await p.r(novo, arg ? decodeURIComponent(arg) : ''); }
+  catch (e) { if (e.message !== 'sessão') novo.innerHTML = `<div class="aviso">${esc(e.message)}</div>`; }
+}
+
+async function iniciarApp() {
+  estado.me = await api('/api/me');
+  $('#raiz').innerHTML = '<div class="carregando" style="padding-top:20vh">Lendo as bases de dados…</div>';
+  estado.filtros = await api('/api/filtros');
+  if (!estado.de && estado.filtros.data_min) estado.de = estado.filtros.data_min;
+  if (!estado.ate && estado.filtros.data_max) estado.ate = estado.filtros.data_max;
+  montarLayout();
+  rota();
+}
+
+window.addEventListener('hashchange', rota);
+api('/api/me').then(() => iniciarApp()).catch(() => { if (!estado.me) telaLogin(); });
