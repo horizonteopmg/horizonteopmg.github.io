@@ -355,13 +355,16 @@ const nuvem = (() => {
       por_hotel: grupo(l => l.hotel), por_funcionario: grupo(l => l.funcionario) };
   }
   async function apiPnLista(q) {
-    const ls = await hospedagens(q, q.status || ''), o = await opcoesPn(VE_TUDO.has(me.perfil));
-    return { linhas: ls, pode_solicitar: EDITA.has(me.perfil), aprova: !!me.aprova, valor_diaria: cfg.pernoites.valor_diaria,
+    const [ls, o, tela] = await Promise.all([hospedagens(q, q.status || ''), opcoesPn(VE_TUDO.has(me.perfil)), rpc('pn_tela')]);
+    return { linhas: ls, tela, pode_solicitar: EDITA.has(me.perfil), aprova: !!me.aprova, valor_diaria: cfg.pernoites.valor_diaria,
       equipes: [...new Set([...equipesLista(), ...o.funcionarios.map(f => f.equipe).filter(Boolean)])].sort(cmp), ...o };
   }
   async function postPn(acao, c) {
     if (!EDITA.has(me.perfil) && !me.aprova) throw falha(403, 'Seu perfil não permite editar.');
     if (acao === 'salvar') return rpc('pn_salvar', { c });
+    if (acao === 'encerrar') return rpc('pn_encerrar');
+    if (acao === 'voucher') return rpc('pn_voucher_enviar', { p_supervisor: String(c.supervisor || ''), p_arquivos: c.arquivos || [], p_obs: String(c.obs || '') });
+    if (acao === 'excecao') { await rpc('pn_pedir_excecao', { p_motivo: String(c.motivo || '') }); return { ok: true }; }
     if (acao === 'decidir') await rpc('pn_decidir', { p_id: +c.id || 0, p_aprovar: !!c.aprovar, p_motivo: String(c.motivo || '') });
     else if (acao === 'excluir') await rpc('pn_excluir', { p_id: +c.id || 0 });
     else if (acao === 'reenviar' && me.perfil === 1) await rpc('pn_reenviar', { p_id: +c.id || 0 });
@@ -423,6 +426,7 @@ const nuvem = (() => {
       case '/api/agregados/cadastro': return { linhas: await cadastroAg(), pode_incluir: EDITA.has(me.perfil), adm: me.perfil === 1, ...opcoesAg() };
       case '/api/pernoites': return { ...indicadorPn(await hospedagens(q, '')), bases: (await opcoesPn(true)).bases };
       case '/api/pernoites/lista': return apiPnLista(q);
+      case '/api/pernoites/voucher': return rpc('pn_voucher_baixar', { p_id: +q.id || 0 });
     }
     if (me.perfil !== 1) throw falha(403, 'Acesso restrito ao administrador.');
     if (rota === '/api/admin/usuarios') return rpc('admin_usuarios');
