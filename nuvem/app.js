@@ -853,6 +853,166 @@ PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Pedido, aprovação e v
   };
 } };
 
+/* ------------------------------------------------------------------ hospedagem (nuvem): lista por solicitante, limite de horário e vouchers
+   O montar_site.py coloca este arquivo dentro do app.js; substitui a tela de hospedagem do portal local. */
+PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Lista de pernoites, aprovação e vouchers', semData: true, async r(el) {
+  const d = await api('/api/pernoites/lista?' + qsPn({ status: pn.status })), me = estado.me, adm = d.aprova, T = d.tela;
+  const campo = (rot, html, cls = '') => `<label class="campo ${cls}"><span>${rot}</span>${html}</label>`;
+  const dl = (id, lista) => `<datalist id="${id}">${lista.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+  const chipMail = (v, erro) => !v ? '<span class="chip al">sem destinatário</span>'
+    : `<span class="chip ${v === 'enviado' ? 'ok' : v === 'erro' ? 'ru' : 'al'}" title="${esc(erro || '')}">${v === 'fila' ? 'na fila' : v}</span>`;
+  const R = T.rascunhos, pode = d.pode_solicitar, X = T.excecao;
+
+  function situacao() {
+    if (!pode) return adm ? '<div class="info">Você aprova hospedagens. Clique em <b>Analisar</b> para informar hotel e valor e aprovar.</div>' : '<div class="info">Seu perfil é somente leitura nesta tela.</div>';
+    if (T.liberado) {
+      const exc = T.no_horario ? '' : `<b>Exceção liberada pelo gerente.</b> Vale para uma lista, só hoje. `;
+      return `<div class="${T.extra || exc ? 'aviso' : 'info'}">${exc}${T.extra ? 'Você já encerrou uma lista hoje: o que adicionar agora vai como <b>EXTRA</b>.'
+        : `Adicione todas as pernoites e clique em <b>Encerrar solicitação</b>: sai um e-mail só, com a lista inteira.`}${T.no_horario ? ` Horário limite: <b>${esc(T.limite)}</b>.` : ''}</div>`;
+    }
+    const aviso = `<b>Solicitações encerradas por hoje (limite ${esc(T.limite)}).</b>${R.length ? ` Sua lista com ${R.length} pernoite(s) não foi encerrada a tempo e ainda não foi enviada.` : ''}`;
+    if (X) return `<div class="aviso">${aviso}<br>Exceção pedida em ${esc(X.pedido_em)} ao gerente ${esc(T.gerente)}. E-mail: ${chipMail(X.email_status)}
+      ${X.resposta ? `<br>O gerente respondeu: “${esc(X.resposta)}”. A resposta não traz uma aprovação clara, então o acesso continua fechado.` : '<br>Quando ele responder aprovando, o acesso abre sozinho em cerca de 1 minuto.'}
+      <div style="margin-top:8px"><button class="btn sec mini" data-atualizar="1">Verificar agora</button></div></div>`;
+    return `<form class="aviso" id="f-exc">${aviso}<br>Para solicitar mesmo assim, peça a exceção ao gerente ${esc(T.gerente)}. Ele recebe um e-mail e, se aprovar, o acesso abre sozinho.
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input name="motivo" maxlength="500" required placeholder="Motivo da exceção" aria-label="Motivo da exceção" style="flex:1;min-width:220px;padding:8px 10px;border:1px solid var(--borda);border-radius:8px">
+      <button class="btn">Pedir exceção por e-mail</button></div></form>`;
+  }
+
+  const lista = !pode || !R.length ? '' : `<div style="margin-bottom:14px">${painel(`${T.extra ? 'Sua lista EXTRA' : 'Sua lista'} <small>${R.length} pernoite(s), ainda não enviada</small>`, tabela('t-rasc', [
+    { k: 'id', t: '', f: v => `<button class="btn sec mini" data-ed="${v}">Editar</button> <button class="btn sec mini" data-ex="${v}">Tirar</button>` },
+    { k: 'funcionario', t: 'Funcionário' }, { k: 'equipe', t: 'Supervisor' }, { k: 'entrada', t: 'Entrada', f: dBR }, { k: 'pernoites', t: 'Pernoites', r: 1, f: num },
+    { k: 'cidade', t: 'Cidade' }, { k: 'hotel', t: 'Hotel' }, { k: 'obs', t: 'Obs' }], R, { busca: false, limite: 1000 }), 'c12',
+    `<button class="btn" data-encerrar="1" ${T.liberado ? '' : 'disabled'}>Encerrar solicitação${T.extra ? ' extra' : ''}</button>`)}</div>`;
+
+  const vouchers = !T.vouchers.length && !T.supervisores.length ? '' : `<div style="margin-bottom:14px">${painel('Vouchers <small>ficam 24 horas no portal</small>',
+    (T.supervisores.length ? `<form id="f-vou" class="form-ag" style="margin-bottom:10px">
+        ${campo('Supervisor', `<select name="supervisor" required><option value="">Selecione</option>${T.supervisores.map(s => `<option value="${esc(s.matricula)}" ${s.email ? '' : 'disabled'}>${esc(s.nome)}${s.email ? '' : ' (sem e-mail)'}</option>`).join('')}</select>`, 'l2')}
+        ${campo('Arquivos PDF', '<input type="file" name="arquivos" accept="application/pdf,.pdf" multiple required>', 'l2')}
+        ${campo('Observação', '<input name="obs" maxlength="500">')}
+        <div class="campo"><button class="btn full">Enviar por e-mail</button></div></form>` : '')
+    + (T.vouchers.length ? tabela('t-vou', [
+      { k: 'id', t: '', f: v => `<button class="btn sec mini" data-baixar="${v}">Baixar</button>` }, { k: 'nome', t: 'Arquivo' }, { k: 'supervisor', t: 'Supervisor' },
+      { k: 'criado_em', t: 'Enviado em' }, { k: 'ate', t: 'Disponível até' }, { k: 'email_status', t: 'E-mail', f: (v, l) => chipMail(v, l.email_erro) }], T.vouchers, { busca: false, limite: 1000 })
+      : '<div class="vazio">Nenhum voucher nas últimas 24 horas.</div>'), 'c12')}</div>`;
+
+  el.innerHTML = situacao() + (!pode && !adm ? '' : `
+    <form class="painel" id="f-hosp" ${pode && T.liberado ? '' : 'hidden'} autocomplete="off" style="margin-bottom:14px"><h3 id="h-tit">${T.extra ? 'Adicionar pernoite extra' : 'Adicionar pernoite'}</h3>
+      ${dl('dl-func', d.funcionarios.map(f => f.nome))}${dl('dl-cid', d.cidades)}<datalist id="dl-hot"></datalist><input type="hidden" name="id">
+      <div class="form-ag">
+        ${campo('Funcionário', '<input name="funcionario" list="dl-func" required>', 'l2')}
+        ${campo('Matrícula', '<input name="matricula" required>')}
+        ${campo('BR', '<input name="br">')}
+        ${campo('Base', `<select name="base" required>${opcoes(d.bases, '', 'Selecione')}</select>`)}
+        ${campo('Supervisor', adm ? `<select name="equipe" required>${opcoes(d.equipes, '', 'Selecione')}</select>` : `<input name="equipe" value="${esc(me.equipe)}" readonly>`)}
+        ${campo('Entrada', '<input type="date" name="entrada" required>')}
+        ${campo('Pernoites', '<input type="number" name="pernoites" min="1" max="60" value="1" required>')}
+        ${campo('Cidade do pernoite', '<input name="cidade" list="dl-cid" required>', 'l2')}
+        ${campo('Hotel', '<input name="hotel" list="dl-hot">', 'l2')}
+        ${adm ? campo('Hospedagem (R$)', '<input type="number" name="hospedagem" min="0" step="0.01">') + campo('Diárias (R$)', '<input type="number" name="diarias" min="0" step="0.01">') : ''}
+        ${campo('Observação', '<input name="obs" maxlength="300">', 'l2')}
+      </div>
+      <div class="totais-ag"><span id="h-dica">Entra na sua lista. Nada é enviado até você encerrar.</span><span class="acoes"><button type="button" class="btn sec" id="h-limpar">Limpar</button>
+        <button class="btn" id="h-salvar" value="">Adicionar à lista</button> ${adm ? '<button class="btn" id="h-aprovar" value="1" hidden>Salvar e aprovar</button>' : ''}</span></div>
+    </form>`) + lista + vouchers + filtroPn(d, true)
+    + painel(`Solicitações <small>entrada de ${dBR(pn.de)} a ${dBR(pn.ate)}</small>`, tabela('t-hosp', [
+      { k: 'id', t: '', f: (v, l) => (l.pode_editar ? `<button class="btn sec mini" data-ed="${v}">${adm && l.status === 'SOLICITADA' ? 'Analisar' : 'Editar'}</button> ` : '')
+        + (adm && l.status === 'SOLICITADA' ? `<button class="btn sec mini" data-rec="${v}">Recusar</button> ` : '') + (l.pode_excluir ? `<button class="btn sec mini" data-ex="${v}">Excluir</button>` : '') },
+      { k: 'status', t: 'Situação', f: (v, l) => `<span class="chip ${ST_PN[v][1]}" title="${esc(l.motivo || '')}">${ST_PN[v][0]}</span>${l.extra ? ' <span class="chip al">EXTRA</span>' : ''}` },
+      { k: 'lista_id', t: 'Lista', f: v => v ?? '' },
+      { k: 'entrada', t: 'Entrada', f: dBR }, { k: 'funcionario', t: 'Funcionário' }, { k: 'equipe', t: 'Supervisor' }, { k: 'cidade', t: 'Cidade' },
+      { k: 'hotel', t: 'Hotel' }, { k: 'pernoites', t: 'Pernoites', r: 1, f: num },
+      { k: 'hospedagem', t: 'Hospedagem', r: 1, f: v => v == null ? '<span class="chip al">sem valor</span>' : moeda(v) },
+      { k: 'diarias', t: 'Diárias', r: 1, f: moeda }, { k: 'total', t: 'Total', r: 1, f: moeda },
+      { k: 'solicitado_em', t: 'Solicitada em', f: v => v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '<span class="chip">planilha</span>' }, { k: 'solicitante_nome', t: 'Solicitante' },
+      { k: 'email_status', t: 'E-mail', f: (v, l) => l.origem === 'planilha' ? '' : chipMail(v, l.email_erro) + (me.perfil === 1 && v === 'erro' ? ` <button class="btn sec mini" data-mail="${l.email_id}">Reenviar</button>` : '') },
+      { k: 'obs', t: 'Obs' }], d.linhas, { limite: 1000 }), 'c12', `<a class="btn sec" href="/api/pernoites/exportar?${qsPn()}">Exportar Excel</a>`);
+  ligarFiltroPn();
+
+  const post = (acao, c = {}) => api('/api/pernoites/' + acao, { method: 'POST', body: JSON.stringify(c) });
+  const acha = v => [...R, ...d.linhas].find(x => x.id === +v);
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const travar = ['encerrar', 'baixar'].some(k => b.dataset[k]);
+    try {
+      if (travar) b.disabled = true;
+      if (b.dataset.ed) editar(acha(b.dataset.ed));
+      else if (b.dataset.atualizar) rota();
+      else if (b.dataset.encerrar) {
+        if (confirm(`Encerrar a lista com ${R.length} pernoite(s)? O e-mail é enviado e novos pedidos de hoje serão EXTRA.`)) {
+          const r = await post('encerrar'); toast(`Lista nº ${r.lista}${r.extra ? ' (extra)' : ''} enviada com ${r.qt} pernoite(s)`); rota(); return;
+        }
+      } else if (b.dataset.baixar) {
+        const v = await api('/api/pernoites/voucher?id=' + b.dataset.baixar);
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(v.conteudo), x => x.charCodeAt(0))], { type: 'application/pdf' }));
+        a.download = v.nome; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      } else if (b.dataset.rec) {
+        const m = prompt('Motivo da recusa:'); if (m === null) return;
+        await post('decidir', { id: b.dataset.rec, aprovar: false, motivo: m }); toast('Solicitação recusada'); rota();
+      } else if (b.dataset.ex) {
+        const l = acha(b.dataset.ex), rasc = l.status === 'RASCUNHO';
+        if (confirm(`${rasc ? 'Tirar da lista' : 'Excluir'} a hospedagem de ${l.funcionario} em ${dBR(l.entrada)}?`)) { await post('excluir', { id: l.id }); toast(rasc ? 'Tirada da lista' : 'Hospedagem excluída'); rota(); }
+      } else if (b.dataset.mail) { await post('reenviar', { id: b.dataset.mail }); toast('E-mail voltou para a fila'); rota(); }
+    } catch (err) { toast(err.message); }
+    if (travar) b.disabled = false;
+  });
+
+  const enviando = (form, texto, faz) => { if (!form) return; form.onsubmit = async e => {
+    e.preventDefault(); const b = form.querySelector('button'), t = b.textContent; b.disabled = true; b.textContent = texto;
+    try { await faz(form.elements); rota(); } catch (err) { toast(err.message); b.disabled = false; b.textContent = t; }
+  }; };
+  enviando($('#f-exc'), 'Enviando…', async x => { await post('excecao', { motivo: x.motivo.value }); toast('Pedido enviado ao gerente'); });
+  enviando($('#f-vou'), 'Enviando…', async x => {
+    const arqs = [...x.arquivos.files];
+    if (arqs.reduce((s, a) => s + a.size, 0) > 10 * 1024 * 1024) throw new Error('Os arquivos passam de 10 MB somados.');
+    const arquivos = await Promise.all(arqs.map(a => new Promise((ok, erro) => {
+      const r = new FileReader(); r.onload = () => ok({ nome: a.name, conteudo: r.result.split(',')[1] || '' }); r.onerror = () => erro(new Error(`Não foi possível ler ${a.name}.`)); r.readAsDataURL(a);
+    })));
+    const r = await post('voucher', { supervisor: x.supervisor.value, arquivos, obs: x.obs.value }); toast(`${r.qt} voucher(s) na fila: o e-mail sai em cerca de 1 minuto`);
+  });
+
+  const f = $('#f-hosp'); if (!f) return;
+  const c = f.elements, cad = Object.fromEntries(d.funcionarios.map(x => [x.nome.toUpperCase().trim(), x]));
+  function aplicaFunc() {
+    const a = cad[c.funcionario.value.toUpperCase().trim()];
+    for (const k of ['matricula', 'br', 'base', 'equipe']) {
+      if (a) c[k].value = a[k];
+      if (!adm && k !== 'equipe') { if (k === 'base') c[k].disabled = !!a; else c[k].readOnly = !!a; }
+    }
+  }
+  const hoteis = () => { $('#dl-hot').innerHTML = d.hoteis.filter(h => !c.cidade.value || h.cidade === c.cidade.value).map(h => `<option value="${esc(h.hotel)}">`).join(''); };
+  f.oninput = e => {
+    if (e.target.name === 'funcionario') aplicaFunc();
+    if (e.target.name === 'cidade') hoteis();
+    if (adm && e.target.name === 'pernoites') c.diarias.value = c.pernoites.value * d.valor_diaria || '';
+  };
+  function preencher(l) {
+    for (const k of ['id', 'funcionario', 'matricula', 'br', 'base', 'equipe', 'entrada', 'pernoites', 'cidade', 'hotel', 'hospedagem', 'diarias', 'obs']) if (c[k] && k in l) c[k].value = l[k] ?? '';
+    hoteis();
+  }
+  function editar(l) {
+    const rasc = l.status === 'RASCUNHO';
+    f.hidden = false; preencher(l); $('#h-tit').textContent = rasc ? `Editando ${l.funcionario} na sua lista` : `${adm && l.status === 'SOLICITADA' ? 'Analisando' : 'Editando'} solicitação nº ${l.id}`;
+    $('#h-dica').textContent = ''; $('#h-salvar').textContent = 'Salvar'; if (adm) $('#h-aprovar').hidden = rasc || l.status === 'APROVADA';
+    f.scrollIntoView({ block: 'center' });
+  }
+  // depois de adicionar, repete entrada, cidade e hotel: o ajudante costuma ir para o mesmo lugar
+  if (pn.rasc) { preencher(pn.rasc); pn.rasc = null; if (!f.hidden) c.funcionario.focus(); } else { c.entrada.value = hoje; hoteis(); }
+  if (adm && !c.diarias.value) c.diarias.value = c.pernoites.value * d.valor_diaria;
+  $('#h-limpar').onclick = () => rota();
+  f.onsubmit = async e => {
+    e.preventDefault(); const aprovar = e.submitter?.value === '1', corpo = {};
+    [...c].filter(x => x.name).forEach(x => { corpo[x.name] = x.value; });
+    f.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    try {
+      const r = await post('salvar', corpo);
+      if (aprovar) await post('decidir', { id: r.id, aprovar: true });
+      if (!corpo.id) pn.rasc = { entrada: corpo.entrada, cidade: corpo.cidade, hotel: corpo.hotel, pernoites: corpo.pernoites };
+      toast(aprovar ? 'Hospedagem aprovada' : corpo.id ? 'Hospedagem salva' : 'Adicionada à sua lista'); rota();
+    } catch (err) { toast(err.message); f.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
+  };
+} };
+
 /* ------------------------------------------------------------------ roteamento */
 async function rota() {
   if (!estado.me) return;
