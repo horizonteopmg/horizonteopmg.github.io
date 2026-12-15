@@ -136,11 +136,9 @@ function montarLayout() {
       <section class="conteudo" id="conteudo"></section>
     </main>
   </div>`;
-  $('#f-de').value = estado.de; $('#f-ate').value = estado.ate;
   $('#f-de').min = $('#f-ate').min = estado.filtros.data_min || ''; $('#f-de').max = $('#f-ate').max = estado.filtros.data_max || '';
-  const mudou = () => { estado.de = $('#f-de').value; estado.ate = $('#f-ate').value; if ($('#f-eq')) estado.equipe = $('#f-eq').value; rota(); };
-  $('#f-de').onchange = $('#f-ate').onchange = mudou;
-  if ($('#f-eq')) $('#f-eq').onchange = mudou;
+  $('#f-de').onchange = $('#f-ate').onchange = () => { estado.de = $('#f-de').value; estado.ate = $('#f-ate').value; guardarDatas(); rota(); };
+  if ($('#f-eq')) $('#f-eq').onchange = () => { estado.equipe = $('#f-eq').value; rota(); };
   $('#sair').onclick = async () => { await api('/api/logout', { method: 'POST', body: '{}' }).catch(() => {}); location.hash = ''; telaLogin(); };
   $('#trocar').onclick = () => telaSenha(me.matricula);
   $('#abrir-menu').onclick = () => $('#app').classList.toggle('aberto');
@@ -354,7 +352,8 @@ PAG['not-delivered'] = { t: 'Not Delivered', s: "Bases de NF's sem status por su
         { k: 'dias', t: 'Dias atraso', r: 1, f: v => v == null ? '—' : `<span class="chip ${v >= 3 ? 'ru' : 'al'}">${num(v)}</span>` },
         { k: 'supervisor', t: 'Supervisor' }, { k: 'data', t: 'Entrega' }, { k: 'invoice', t: 'NF' }, { k: 'br', t: 'BR' },
         { k: 'retail', t: 'Cliente' }, { k: 'cidade', t: 'Cidade' }, { k: 'zv', t: 'ZV' }, { k: 'planta', t: 'Planta' },
-        { k: 'vol', t: 'Volume', r: 1, f: num1 }, { k: 'motivo', t: 'Motivo' }], d.linhas), 'c12')}
+        { k: 'vol', t: 'Volume', r: 1, f: num1 }, { k: 'valor', t: 'Valor da nota', r: 1, f: moeda }, { k: 'motivo', t: 'Motivo' }], d.linhas), 'c12',
+        `<a class="btn sec" href="/api/not-delivered/exportar?${qs({ area })}">Exportar Excel</a>`)}
     </div>`;
   $('#f-area').onchange = e => { location.hash = 'not-delivered/' + encodeURIComponent(e.target.value); };
 } };
@@ -522,6 +521,7 @@ function ligarFiltroAg() {
     const k = e.target.dataset.f; ag[k] = e.target.value;
     if (k === 'de' || k === 'ate') ag.q = '';
     else if ((k === 'mes' || k === 'q') && ag.mes && ag.q) Object.assign(ag, datasQuinzena(ag.mes, ag.q));
+    if (DATAS_AG.includes(k)) guardarDatas();
     rota();
   };
 }
@@ -727,6 +727,7 @@ function ligarFiltroPn() {
   $('#f-pn').onchange = e => {
     const k = e.target.dataset.f; pn[k] = e.target.value;
     if (k === 'mes' && pn.mes) Object.assign(pn, datasQuinzena(pn.mes, 'm'));
+    if (DATAS_PN.includes(k)) guardarDatas();
     rota();
   };
 }
@@ -852,6 +853,26 @@ PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Pedido, aprovação e v
     } catch (err) { toast(err.message); f.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
   };
 } };
+
+/* ------------------------------------------------------------------ datas: cada página guarda a última escolha de cada usuário */
+const DATAS_AG = ['mes', 'q', 'de', 'ate'], DATAS_PN = ['mes', 'de', 'ate'];
+const pega = (o, ks) => Object.fromEntries(ks.map(k => [k, o[k]]));
+const PADRAO_AG = pega(ag, DATAS_AG), PADRAO_PN = pega(pn, DATAS_PN);
+function filtroDaPagina(nome) {       // [onde ficam as datas, campos, valor inicial de quem nunca escolheu]
+  if (nome === 'agregados' || nome === 'viagem-agregado') return [ag, DATAS_AG, PADRAO_AG];
+  if (nome === 'pernoites' || nome === 'hospedagem') return [pn, DATAS_PN, PADRAO_PN];
+  return PAG[nome].semData ? null : [estado, ['de', 'ate'], { de: estado.filtros.data_min || '', ate: estado.filtros.data_max || '' }];
+}
+function aplicarDatas(nome) {
+  const f = filtroDaPagina(nome); if (!f) return;
+  Object.assign(f[0], f[2], estado.datas[nome]);
+  if (f[0] === estado && $('#f-de')) { $('#f-de').value = estado.de; $('#f-ate').value = estado.ate; }
+}
+function guardarDatas() {
+  const nome = estado.pagina, f = filtroDaPagina(nome); if (!f) return;
+  const datas = estado.datas[nome] = pega(f[0], f[1]);
+  api('/api/preferencias', { method: 'POST', body: JSON.stringify({ pagina: nome, datas }) }).catch(e => { if (e.message !== 'sessão') toast('A data não foi salva: ' + e.message); });
+}
 
 /* ------------------------------------------------------------------ hospedagem (nuvem): lista por solicitante, limite de horário e vouchers
    O montar_site.py coloca este arquivo dentro do app.js; substitui a tela de hospedagem do portal local. */
@@ -1021,6 +1042,7 @@ async function rota() {
   document.querySelectorAll('.menu a').forEach(a => a.classList.toggle('ativo', a.dataset.r === nome));
   $('#app')?.classList.remove('aberto');
   const p = PAG[nome];
+  estado.pagina = nome; aplicarDatas(nome);
   $('#app')?.classList.toggle('sem-data', !!p.semData);   // página com filtro de período próprio
   $('#titulo').innerHTML = `${esc(p.t)}<small>${esc(p.s)}</small>`;
   const el = $('#conteudo');
@@ -1034,8 +1056,7 @@ async function iniciarApp() {
   estado.me = await api('/api/me');
   $('#raiz').innerHTML = '<div class="carregando" style="padding-top:20vh">Lendo as bases de dados…</div>';
   estado.filtros = await api('/api/filtros');
-  if (!estado.de && estado.filtros.data_min) estado.de = estado.filtros.data_min;
-  if (!estado.ate && estado.filtros.data_max) estado.ate = estado.filtros.data_max;
+  estado.datas = await api('/api/preferencias').catch(() => ({})); estado.equipe = '';
   montarLayout();
   rota();
 }
