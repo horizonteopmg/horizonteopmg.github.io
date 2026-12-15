@@ -220,7 +220,7 @@ const nuvem = (() => {
       por_supervisor: [...porGrupo(ls, l => l.supervisor)].sort((a, b) => cmp(a[0], b[0])).map(([k, g]) => ({ k, qt: g.length, acima_3: g.filter(a3).length })),
       por_area: contar(ls, l => l.area), areas: P.meta.nf_areas || [],
       linhas: [...ls].sort((a, b) => (b.dias || 0) - (a.dias || 0)).map(l => ({ invoice: l.invoice, supervisor: l.supervisor, br: l.br, cidade: l.cidade,
-        planta: l.planta, retail: l.retail, zv: l.zv, vol: l.vol, dias: l.dias, area: l.area, data: fmtD(l.data), motivo: (imp[l.invoice] || {}).motivo ?? '' })),
+        planta: l.planta, retail: l.retail, zv: l.zv, vol: l.vol, valor: l.valor, dias: l.dias, area: l.area, data: fmtD(l.data), motivo: (imp[l.invoice] || {}).motivo ?? '' })),
       arquivos: P.meta.nf_arquivos || [] };
   }
   async function apiTransito(q) {
@@ -388,6 +388,7 @@ const nuvem = (() => {
         await dadosMotivos(true);
         return { ok: true };
       }
+      if (rota === '/api/preferencias') { await rpc('salvar_datas', { p_pagina: String(corpo.pagina || ''), p_datas: corpo.datas || {} }); return { ok: true }; }
       if (rota.startsWith('/api/agregados/')) return postAg(rota.split('/').pop(), corpo);
       if (rota.startsWith('/api/pernoites/')) return postPn(rota.split('/').pop(), corpo);
       if (me.perfil !== 1) throw falha(403, 'Acesso restrito ao administrador.');
@@ -409,6 +410,7 @@ const nuvem = (() => {
     await eu();
     switch (rota) {
       case '/api/me': return me;
+      case '/api/preferencias': return rpc('minhas_datas');
       case '/api/filtros': {
         const P = await dadosPainel(), d = P.meta.otif_datas || {};
         return { data_min: d.min || null, data_max: d.max || null, atualizado: P.atualizado || '',
@@ -455,6 +457,19 @@ const nuvem = (() => {
     ws.addRow(['Supervisor', 'Comentariso', 'Data do Reagendamento', 'Motivo', 'Delivery Date', 'Invoice', 'Volume', 'BR', 'Retail', 'City', 'Origem', 'Lançado por']);
     for (const l of d.linhas) ws.addRow([l.equipe, l.comentario, l.data_reagendamento, l.motivo, l.data, l.invoice, l.vol, l.br, l.retail, l.cidade, l.origem, l.usuario]);
     return [wb, 'Impactos'];
+  }
+  async function planilhaNotDelivered(E, q) {           // as mesmas notas da tela (equipe e área do filtro), com o valor da nota
+    const { linhas } = await apiNotDelivered(q), wb = new E.Workbook(), ws = wb.addWorksheet('Not Delivered');
+    ws.addRow(['Dias em atraso', 'Supervisor', 'Entrega', 'NF', 'BR', 'Cliente', 'Cidade', 'Área', 'ZV', 'Planta', 'Volume', 'Valor da nota', 'Motivo']);
+    ws.getRow(1).eachCell(c => { c.font = CAB.font; c.fill = CAB.fill; });
+    for (const l of linhas) {
+      const r = ws.addRow([l.dias, l.supervisor, l.data ? dataExcel(l.data.split('/').reverse().join('-')) : null, l.invoice, l.br, l.retail, l.cidade, l.area, l.zv, l.planta, l.vol, l.valor, l.motivo]);
+      r.getCell(3).numFmt = 'dd/mm/yyyy'; r.getCell(12).numFmt = REAL;
+    }
+    [14, 14, 12, 16, 12, 38, 26, 16, 14, 10, 10, 16, 34].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    ws.autoFilter = { from: 'A1', to: { row: linhas.length + 1, column: 13 } };
+    return [wb, 'Not_Delivered'];
   }
   async function planilhaAgregados(E, q) {
     const ls = await viagens(q), wb = new E.Workbook(), ws = wb.addWorksheet('Viagens Spots');
@@ -513,7 +528,8 @@ const nuvem = (() => {
   async function exportar(caminho) {
     await eu();
     const u = new URL(caminho, location.origin), q = Object.fromEntries(u.searchParams);
-    const gera = { '/api/impactos/exportar': planilhaImpactos, '/api/agregados/exportar': planilhaAgregados, '/api/pernoites/exportar': planilhaPernoites }[u.pathname];
+    const gera = { '/api/impactos/exportar': planilhaImpactos, '/api/agregados/exportar': planilhaAgregados, '/api/pernoites/exportar': planilhaPernoites,
+      '/api/not-delivered/exportar': planilhaNotDelivered }[u.pathname];
     if (!gera) throw falha(404, 'não encontrado');
     const [wb, nome] = await gera(await exceljs(), q);
     const blob = new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
