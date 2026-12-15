@@ -5,28 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Portal Horizonte</title>
-<style>
-  body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #f4f6f8; color: #1f2933; }
-  main { text-align: center; padding: 24px; }
-  a { color: #0b5cad; }
-</style>
+<link rel="icon" href="img/logo.png">
+<link rel="stylesheet" href="style.css?v=5391980904">
 </head>
 <body>
-<main>
-  <h1>Portal Horizonte</h1>
-  <p id="msg">Abrindo o portal…</p>
-</main>
-<script>
-fetch('link.txt?' + Date.now(), { cache: 'no-store' })
-  .then(function (r) { return r.text(); })
-  .then(function (t) {
-    var url = t.trim();
-    if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/?$/.test(url)) { location.replace(url); return; }
-    throw new Error('link');
-  })
-  .catch(function () {
-    document.getElementById('msg').textContent = 'O portal está fora do ar no momento. Tente de novo em alguns minutos.';
-  });
-</script>
+<div id="raiz"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.min.js"></script>
+<script src="config.js?v=5391980904"></script>
+<script src="nuvem.js?v=5391980904"></script>
+<script src="app.js?v=5391980904"></script>
 </body>
 </html>
