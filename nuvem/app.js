@@ -439,13 +439,17 @@ PAG.usuarios = { t: 'Usuários e perfis', s: 'Importados da QLP — ajuste perfi
   const d = await api('/api/admin/usuarios');
   const opP = p => `<option value="0">Sem acesso</option>` + Object.entries(d.perfis).map(([k, n]) => `<option value="${k}" ${+k === p ? 'selected' : ''}>${k} · ${n}</option>`).join('');
   const opE = e => `<option value="">—</option>` + d.equipes.map(x => `<option ${x === e ? 'selected' : ''}>${esc(x)}</option>`).join('');
-  const ativos = d.usuarios.filter(u => u.situacao === 'ATIVO' || u.perfil > 0);
+  /* inativos da QLP ficam fora da tela; bloqueado no portal = Suspenso */
+  const sitUsr = u => u.ativo ? 'Ativo' : u.situacao === 'AFASTADO' ? 'Afastado' : 'Suspenso';
+  const ativos = d.usuarios.filter(u => u.ativo || u.situacao !== 'INATIVO').map(u => ({ ...u, sit: sitUsr(u) }))
+    .sort((a, b) => b.ativo - a.ativo);
+  const qtSit = n => ativos.filter(u => u.sit === n).length;
   el.innerHTML = `<div class="info">Perfis automáticos pelo <b>CARGO</b> da QLP (Supervisor de Operações → 2, Analista de Operação/Logística → 3, Assistente de Operações/Logística → 4) e equipe pelo <b>LÍDER IMEDIATO</b>. O que você alterar aqui fica marcado como <b>manual</b> e não é sobrescrito na reimportação. Gerente (5) deve ser definido manualmente.</div>
-    <div class="painel"><h3>Usuários <small>${ativos.length} ativos ou com perfil · ${d.usuarios.length} na QLP</small>
+    <div class="painel"><h3>Usuários <small>${qtSit('Ativo')} ativos · ${qtSit('Suspenso')} suspensos · ${qtSit('Afastado')} afastados</small>
       <span class="acoes"><button class="btn sec" id="b-imp">Reimportar QLP</button></span></h3>
     ${tabela('t-usr', [
       { k: 'matricula', t: 'Matrícula' }, { k: 'nome', t: 'Nome' }, { k: 'cargo', t: 'Cargo' }, { k: 'lider', t: 'Líder imediato' },
-      { k: 'situacao', t: 'Situação' },
+      { k: 'sit', t: 'Situação', f: (v, u) => `<span class="chip${v === 'Ativo' ? '' : ' al'}" data-sit="${esc(u.matricula)}">${v}</span>` },
       { k: 'perfil', t: 'Perfil', f: (v, u) => `<select data-m="${esc(u.matricula)}" data-c="perfil">${opP(v)}</select>` },
       { k: 'equipe', t: 'Equipe', f: (v, u) => `<select data-m="${esc(u.matricula)}" data-c="equipe">${opE(v)}</select>` },
       { k: 'email', t: 'E-mail', f: (v, u) => `<input type="email" data-mail="${esc(u.matricula)}" value="${esc(v)}" style="min-width:230px">` },
@@ -471,7 +475,8 @@ PAG.usuarios = { t: 'Usuários e perfis', s: 'Importados da QLP — ajuste perfi
     const x = e.target.closest('[data-m]'); if (!x) return;
     const m = x.dataset.m, campos = el.querySelectorAll(`[data-m="${CSS.escape(m)}"]`), c = { matricula: m };
     campos.forEach(f => c[f.dataset.c] = f.type === 'checkbox' ? f.checked : f.value);
-    try { await api('/api/admin/usuario', { method: 'POST', body: JSON.stringify(c) }); const u = ativos.find(u => u.matricula === m); Object.assign(u, c, { perfil: +c.perfil, ajuste_manual: 1 }); toast('Usuário atualizado'); }
+    try { await api('/api/admin/usuario', { method: 'POST', body: JSON.stringify(c) }); const u = ativos.find(u => u.matricula === m); Object.assign(u, c, { perfil: +c.perfil, ativo: c.ativo ? 1 : 0, ajuste_manual: 1 }); u.sit = sitUsr(u);
+      const s = el.querySelector(`[data-sit="${CSS.escape(m)}"]`); if (s) { s.textContent = u.sit; s.className = 'chip' + (u.ativo ? '' : ' al'); } toast('Usuário atualizado'); }
     catch (err) { toast(err.message); rota(); }
   });
   el.addEventListener('click', async e => {
