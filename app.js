@@ -274,7 +274,7 @@ function ligarSupCards() {
 
 PAG.home = { t: 'Visão geral', s: 'Consolidado dos indicadores', async r(el) {
   const d = await api('/api/home?' + qs()), m = d.otif;
-  el.innerHTML = `<div class="kpis linha" style="--n:8">
+  el.innerHTML = `${faixaZap()}<div class="kpis linha" style="--n:8">
       ${kpi('OTIF', pct(m.otif), `${num(m.qt_geral)} entregas`, { destaque: true, barra: m.otif })}
       ${kpi('% Entregue', pct(m.pct_entregue), '', { barra: m.pct_entregue })}
       ${kpi('% Devolvido', pct(m.pct_devolvido), '', { barra: m.pct_devolvido })}
@@ -430,7 +430,7 @@ PAG.impactos = { t: 'Motivos / Impactos', s: 'Justificativa das NFs not delivere
     const corpo = { invoice: inv }; linha.forEach(x => corpo[x.dataset.c] = x.value);
     try { await api('/api/impactos', { method: 'POST', body: JSON.stringify(corpo) });
       const reg = d.linhas.find(l => l.invoice === inv); Object.assign(reg, corpo, { origem: 'site' });
-      toast(`NF ${inv} salva`); } catch (err) { toast(err.message); }
+      toast(`NF ${inv} salva`); if (corpo.motivo.trim()) avisarZap('motivo' + reg.equipe, [inv], n => `Motivos lançados: ${n} NF(s)${reg.equipe ? ` · equipe ${reg.equipe}` : ''}`); } catch (err) { toast(err.message); }
   });
 } };
 function paraISO(v) { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : (v || ''); }
@@ -683,6 +683,7 @@ PAG['viagem-agregado'] = { t: 'Viagem de agregado', s: 'Lançamento das viagens'
     e.preventDefault(); const b = $('#v-salvar'); b.disabled = true;
     try {
       const r = await post('viagem', ler()); ag.dia = c.dia.value;
+      const loc = c.localidade.value; if (!c.id.value) avisarZap('viagem' + loc, [Symbol()], n => `Viagens de agregado lançadas: ${n}${loc ? ` · ${loc}` : ''}`);
       toast(`Viagem salva: frete ${moeda(r.frete)}`); rota();
     } catch (err) { toast(err.message); b.disabled = false; }
   };
@@ -879,6 +880,41 @@ function guardarDatas() {
   api('/api/preferencias', { method: 'POST', body: JSON.stringify({ pagina: nome, datas }) }).catch(e => { if (e.message !== 'sessão') toast('A data não foi salva: ' + e.message); });
 }
 
+/* ------------------------------------------------------------------ avisos no WhatsApp (nuvem)
+   O WhatsApp não permite envio automático em grupo: o botão abre a mensagem pronta e a pessoa escolhe o grupo.
+   Só resumo: sem valores, nomes de funcionários ou hotéis. Lançamentos seguidos se juntam em uma mensagem. */
+const SITE_ZAP = 'https://horizonteopmg.github.io';
+const linkZap = linhas => 'https://wa.me/?text=' + encodeURIComponent(['*Portal Horizonte*', ...linhas, SITE_ZAP].join('\n'));
+const pendZap = new Map();     // assunto → { itens, texto(quantidade) }
+
+function avisarZap(assunto, itens, texto) {
+  const p = pendZap.get(assunto) || { itens: new Set() };
+  itens.forEach(i => p.itens.add(i)); p.texto = texto; pendZap.set(assunto, p);
+  mostrarZap();
+}
+function mostrarZap() {
+  $('#zap')?.remove();
+  const app = $('#app'); if (!app || !pendZap.size) return;
+  const linhas = [...pendZap.values()].map(p => '• ' + p.texto(p.itens.size));
+  const b = document.createElement('div'); b.id = 'zap'; b.className = 'zap'; b.setAttribute('role', 'status');
+  b.innerHTML = `<b>Avisar o grupo?</b><div>${linhas.map(esc).join('<br>')}</div>
+    <span><a class="btn zap-btn" target="_blank" rel="noopener" href="${esc(linkZap(linhas))}">Avisar no WhatsApp</a>
+    <button class="btn sec" type="button">Dispensar</button></span>`;
+  const fim = () => { pendZap.clear(); b.remove(); };
+  b.querySelector('a').addEventListener('click', () => setTimeout(fim, 300));
+  b.querySelector('button').onclick = fim;
+  app.append(b);
+}
+
+/* Visão geral do administrador: aviso de indicadores atualizados (lembra, neste navegador, o que já foi avisado) */
+function faixaZap() {
+  const F = estado.filtros, at = F.atualizado; if (estado.me.perfil !== 1 || !at) return '';
+  const href = linkZap([`Indicadores atualizados em ${at}`, ...(F.data_max ? [`OTIF com dados até ${dBR(F.data_max)}`] : [])]);
+  const ja = localStorage.getItem('zap_indicadores') === at;
+  return `<div class="info zap-faixa"><span>Indicadores atualizados em <b>${esc(at)}</b>${F.data_max ? `, OTIF até <b>${dBR(F.data_max)}</b>` : ''}.<small id="zap-ja" ${ja ? '' : 'hidden'}> Mensagem já aberta neste navegador.</small></span>
+    <a class="btn zap-btn" target="_blank" rel="noopener" href="${esc(href)}" onclick="localStorage.setItem('zap_indicadores', estado.filtros.atualizado); document.getElementById('zap-ja').hidden = false">Avisar no WhatsApp</a></div>`;
+}
+
 /* ------------------------------------------------------------------ hospedagem (nuvem): lista por solicitante, limite de horário e vouchers
    O montar_site.py coloca este arquivo dentro do app.js; substitui a tela de hospedagem do portal local. */
 PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Lista de pernoites, aprovação e vouchers', semData: true, async r(el) {
@@ -966,7 +1002,8 @@ PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Lista de pernoites, apr
       else if (b.dataset.atualizar) rota();
       else if (b.dataset.encerrar) {
         if (confirm(`Encerrar a lista com ${R.length} pernoite(s)? O e-mail é enviado e novos pedidos de hoje serão EXTRA.`)) {
-          const r = await post('encerrar'); toast(`Lista nº ${r.lista}${r.extra ? ' (extra)' : ''} enviada com ${r.qt} pernoite(s)`); rota(); return;
+          const r = await post('encerrar'), eqs = [...new Set(R.map(l => l.equipe).filter(Boolean))].join(', ');
+          avisarZap('lista' + r.lista, [r.lista], () => `Hospedagem: lista nº ${r.lista}${r.extra ? ' (extra)' : ''} enviada com ${r.qt} pernoite(s)${eqs ? ` · equipe ${eqs}` : ''}`); toast(`Lista nº ${r.lista}${r.extra ? ' (extra)' : ''} enviada com ${r.qt} pernoite(s)`); rota(); return;
         }
       } else if (b.dataset.baixar) {
         const v = await api('/api/pernoites/voucher?id=' + b.dataset.baixar);
@@ -994,7 +1031,8 @@ PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Lista de pernoites, apr
     const arquivos = await Promise.all(arqs.map(a => new Promise((ok, erro) => {
       const r = new FileReader(); r.onload = () => ok({ nome: a.name, conteudo: r.result.split(',')[1] || '' }); r.onerror = () => erro(new Error(`Não foi possível ler ${a.name}.`)); r.readAsDataURL(a);
     })));
-    const r = await post('voucher', { supervisor: x.supervisor.value, arquivos, obs: x.obs.value }); toast(`${r.qt} voucher(s) na fila: o e-mail sai em cerca de 1 minuto`);
+    const r = await post('voucher', { supervisor: x.supervisor.value, arquivos, obs: x.obs.value }), eq = T.supervisores.find(s => s.matricula === x.supervisor.value)?.equipe;
+    avisarZap('voucher' + eq, arqs.map(() => Symbol()), n => `Vouchers de hospedagem disponíveis: ${n}${eq ? ` · equipe ${eq}` : ''} (ficam 24 horas no portal)`); toast(`${r.qt} voucher(s) na fila: o e-mail sai em cerca de 1 minuto`);
   });
 
   const f = $('#f-hosp'); if (!f) return;
