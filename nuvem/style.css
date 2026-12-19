@@ -212,3 +212,10 @@ a.zap-btn:hover { background: #0f5a37; }
 .rd-sem { padding: 8px 14px; font-size: 12px; color: var(--sub); background: #f8fafc; }
 .rd-oculto { color: var(--sub); font-style: italic; }
 .rd-minha { color: var(--azul-esc); }
+.rd-var { display: grid; gap: 7px; }
+.rd-var .l { display: grid; grid-template-columns: 70px 1fr 150px; gap: 10px; align-items: center; font-size: 13px; }
+.rd-var .b { display: grid; grid-template-columns: 1fr 1fr; height: 12px; background: linear-gradient(90deg, transparent calc(50% - 1px), var(--borda) calc(50% - 1px), var(--borda) calc(50% + 1px), transparent calc(50% + 1px)); }
+.rd-var .neg { display: flex; justify-content: flex-end; } .rd-var .neg i { background: var(--ruim); border-radius: 3px 0 0 3px; }
+.rd-var .pos i { background: var(--ok); border-radius: 0 3px 3px 0; } .rd-var i { display: block; height: 100%; }
+.rd-var .x { text-align: right; font-weight: 600; } .rd-var .x small { display: block; font-weight: 400; color: var(--sub); font-size: 11px; }
+.rd-var .x.ru, .rd-neg { color: var(--ruim); } .rd-var .x.ok, .rd-pos { color: var(--ok); }
