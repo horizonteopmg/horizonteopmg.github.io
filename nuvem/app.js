@@ -108,7 +108,7 @@ function itensMenu() {
     ['Lançamentos', [['impactos', 'Motivos / Impactos', 'lapis'],
       ['viagem-agregado', 'Viagem de agregado', 'van'], ['hospedagem', 'Solicitação de hospedagem', 'cama']]],
   ];
-  if (me.perfil === 1) g.push(['Redespacho · Indicadores', [['rd-escala', 'Escala', 'calendario'], ['rd-rv', 'RV dos motoristas', 'moeda'],
+  if (me.perfil === 1) g.push(['Redespacho · Indicadores', [['rd-faturamento', 'Faturamento', 'moeda'], ['rd-escala', 'Escala', 'calendario'], ['rd-rv', 'RV dos motoristas', 'moeda'],
     ['rd-extras', 'Extras', 'moeda'], ['rd-pernoites', 'Diárias de pernoite', 'cama'], ['rd-ferias', 'Férias', 'sol']]]);
   if (me.perfil === 1) g.push(['Administração', [['usuarios', 'Usuários e perfis', 'grupo'], ['fontes', 'Fontes de dados', 'banco']]]);
   return g;
@@ -1081,7 +1081,7 @@ PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Lista de pernoites, apr
   };
 } };
 
-﻿/* ------------------------------------------------------------------ redespacho (nuvem): área do motorista e consultas do ADM
+/* ------------------------------------------------------------------ redespacho (nuvem): área do motorista e consultas do ADM
    O montar_site.py coloca este arquivo dentro do app.js. Regras e cálculos ficam no banco (12_redespacho_consulta.sql). */
 const RD = { seg: '', ref: '', de: '', ate: '', mot: '' };
 const rdMot = () => estado.me && estado.me.perfil === 6;
@@ -1122,7 +1122,7 @@ Object.assign(ic, {
 /* qual página abre: o motorista só a área dele; o redespacho do ADM só para o ADM */
 function rdRota(r) {
   const me = estado.me, rd = /^rd-/.test(r || '');
-  if (me.perfil === 6) return PAG[r] && rd && r !== 'rd-extras' ? r : 'rd-escala';
+  if (me.perfil === 6) return PAG[r] && rd && !['rd-extras', 'rd-faturamento'].includes(r) ? r : 'rd-escala';
   if (rd) return PAG[r] && me.perfil === 1 ? r : 'home';
   return PAG[r] && !(['usuarios', 'fontes'].includes(r) && me.perfil !== 1) ? r : 'home';
 }
@@ -1234,6 +1234,55 @@ PAG['rd-ferias'] = { t: 'Férias', s: 'Cronograma de férias', semData: true, as
     { k: 'funcionario', t: 'Funcionário' }, { k: 'matricula', t: 'Matrícula', f: v => v ? esc(v) : '<span class="rd-oculto">sem vínculo com motorista</span>' },
     { k: 'inicio', t: 'Início', f: rdBRano }, { k: 'fim', t: 'Fim', f: (v, l) => l.estoura ? `<b style="color:var(--ruim)">${rdBRano(v)}</b>` : rdBRano(v) },
     { k: 'dias', t: 'Dias / vendidos', r: 1, f: (v, l) => `${v} / ${l.vendidos}` }, { k: 'limite', t: 'Limite concessivo', f: rdBRano }], d.linhas, { busca: false }), 'c12');
+} };
+
+/* ---------------------------------------------------------------- faturamento (ADM): coluna AG "Valor do CTE" da aba Acompanhamento */
+const rdMil = v => v == null ? '—' : Math.abs(v) >= 1e6 ? `R$ ${(v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} mi` : `R$ ${(v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil`;
+const rdPct = v => v == null || !isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${(v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+const rdMesNome = m => `${MESES_RD[+m.slice(5, 7) - 1]}/${m.slice(2, 4)}`;
+/* barras horizontais que crescem para os dois lados do zero (variação) */
+function rdVariacao(itens) {
+  if (!itens.length) return '<div class="vazio">Sem dados.</div>';
+  const mx = Math.max(...itens.map(i => Math.abs(i.v || 0)), 0.0001);
+  return `<div class="rd-var">${itens.map(i => `<div class="l" title="${esc(i.n)}: ${rdPct(i.v)}"><span class="n">${esc(i.n)}</span>
+    <span class="b"><span class="neg">${i.v < 0 ? `<i style="width:${-i.v / mx * 100}%"></i>` : ''}</span><span class="pos">${i.v > 0 ? `<i style="width:${i.v / mx * 100}%"></i>` : ''}</span></span>
+    <span class="x num ${i.v < 0 ? 'ru' : 'ok'}">${rdPct(i.v)}${i.s ? `<small>${esc(i.s)}</small>` : ''}</span></div>`).join('')}</div>`;
+}
+PAG['rd-faturamento'] = { t: 'Faturamento', s: 'Valor do CTE (coluna AG da aba Acompanhamento): viagens já realizadas', semData: true, async r(el) {
+  const d = await api('/api/rd/faturamento'), atual = d.hoje.slice(0, 7);
+  const ms = d.meses.map((m, i, a) => ({ ...m, parcial: m.mes === atual, ant: a[i - 1] }));
+  if (!ms.length) { el.innerHTML = '<div class="aviso">Ainda não há viagens na planilha.</div>'; return; }
+  const total = ms.reduce((s, m) => s + m.valor, 0), viagens = ms.reduce((s, m) => s + m.viagens, 0);
+  const anos = Object.values(ms.reduce((a, m) => {
+    const y = m.mes.slice(0, 4), o = (a[y] ||= { ano: y, valor: 0, viagens: 0, meses: 0, vc: 0, nc: 0, mc: 0 });
+    o.valor += m.valor; o.viagens += m.viagens; o.meses++;
+    if (!m.parcial) { o.vc += m.valor; o.nc += m.viagens; o.mc++; }      // média só com meses fechados
+    return a; }, {})).map(o => ({ ...o, media: o.mc ? o.vc / o.mc : null, media_viagens: o.mc ? o.nc / o.mc : null }));
+  anos.forEach((o, i) => { const a = anos[i - 1]; o.var_media = a && a.media && o.media != null ? o.media / a.media - 1 : null;
+    o.var_viagens = a && a.media_viagens && o.media_viagens != null ? o.media_viagens / a.media_viagens - 1 : null; });
+  const ultimo = ms[ms.length - 1], ano = anos[anos.length - 1];
+  const varM = m => m.ant && m.ant.valor ? m.valor / m.ant.valor - 1 : null;
+  const azul = () => 'var(--azul)', ouro = () => 'var(--ouro)';
+  el.innerHTML = `<div class="kpis">
+      ${kpi('Faturado desde o início', moeda(total), `${num(viagens)} viagens · desde ${rdBRano(d.primeira)}`, { destaque: true })}
+      ${kpi(`Faturado em ${ano.ano}`, moeda(ano.valor), `${num(ano.viagens)} viagens em ${ano.meses} mês(es)`)}
+      ${kpi(`${rdMesNome(ultimo.mes)}${ultimo.parcial ? ' (até hoje)' : ''}`, moeda(ultimo.valor), `${num(ultimo.viagens)} viagens · ${rdPct(varM(ultimo))} sobre ${ultimo.ant ? rdMesNome(ultimo.ant.mes) : '—'}`)}
+      ${kpi(`Média mensal ${ano.ano}`, moeda(ano.media), `${num1(ano.media_viagens)} viagens/mês · ${ano.mc} mês(es) fechado(s)`)}</div>
+    ${ultimo.parcial ? `<div class="info">${rdMesNome(ultimo.mes)} ainda está em andamento (viagens até ${rdBRano(d.ultima)}). Ele aparece nos gráficos, mas fica fora das médias. Há ${num(d.programadas.viagens)} viagem(ns) programada(s) até ${rdBRano(d.programadas.ate)} (${moeda(d.programadas.valor)}) que só contam depois do dia da viagem.</div>` : ''}
+    <div class="grade">
+      ${painel('Faturamento mês a mês', colunas(ms.map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: m.valor })), { fmt: v => `${nf0.format(v / 1e3)} mil`, corFn: azul }) + '<div class="rodape-tab">Valores em milhares de reais (R$ mil).</div>', 'c12')}
+      ${painel('Viagens por mês', colunas(ms.map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: m.viagens })), { fmt: num, corFn: ouro }), 'c12')}
+      ${painel('Faturamento por ano', barras(anos.map(o => ({ n: o.ano, v: o.valor, o })), { fmt: moeda, cor: 'var(--azul)', extra: i => `${i.o.meses} mês(es) · ${num(i.o.viagens)} viagens` }), 'c6')}
+      ${painel('Média de viagens por mês, por ano <small>meses fechados</small>', barras(anos.map(o => ({ n: o.ano, v: o.media_viagens, o })), { fmt: num1, cor: 'var(--ouro)', extra: i => `${num(i.o.nc)} viagens ÷ ${i.o.mc} mês(es)` }), 'c6')}
+      ${painel('Variação sobre o mês anterior', rdVariacao(ms.slice(1).map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: varM(m), s: `${rdMil(m.ant.valor)} → ${rdMil(m.valor)}` }))), 'c12')}
+      ${painel('Ano a ano', tabela('rd-t-ano', [{ k: 'ano', t: 'Ano' }, { k: 'meses', t: 'Meses', r: 1 }, { k: 'valor', t: 'Faturado', r: 1, f: moeda },
+        { k: 'viagens', t: 'Viagens', r: 1, f: num }, { k: 'media', t: 'Média mensal', r: 1, f: moeda }, { k: 'var_media', t: 'Variação da média', r: 1, f: v => rdPct(v) },
+        { k: 'media_viagens', t: 'Viagens/mês', r: 1, f: num1 }, { k: 'var_viagens', t: 'Variação viagens/mês', r: 1, f: v => rdPct(v) }], anos, { busca: false })
+        + '<div class="rodape-tab">Médias com meses fechados. 2025 começa em 08/09/2025 (início da operação).</div>', 'c12')}
+      ${painel('Mês a mês', tabela('rd-t-mes', [{ k: 'mes', t: 'Mês', f: (v, l) => rdMesNome(v) + (l.parcial ? ' (até hoje)' : '') }, { k: 'valor', t: 'Faturado', r: 1, f: moeda },
+        { k: 'var', t: 'Variação', r: 1, f: v => `<span class="${v < 0 ? 'rd-neg' : 'rd-pos'}">${rdPct(v)}</span>` }, { k: 'viagens', t: 'Viagens', r: 1, f: num },
+        { k: 'medio', t: 'Valor médio por viagem', r: 1, f: moeda }], ms.map(m => ({ ...m, var: varM(m), medio: m.viagens ? m.valor / m.viagens : null })).reverse(), { busca: false }), 'c12')}
+    </div><div class="rodape-tab">* mês em andamento. Planilha lida em ${esc(d.atualizado || '—')}.</div>`;
 } };
 /* ------------------------------------------------------------------ roteamento */
 async function rota() {
