@@ -413,6 +413,7 @@ const nuvem = (() => {
       case '/api/rd/rv': return rpc('rd_rv', { p_ref: q.ref || null });
       case '/api/rd/pernoites': return rpc('rd_pernoites', { p_de: q.de, p_ate: q.ate, p_matricula: q.matricula || null });
       case '/api/rd/ferias': return rpc('rd_ferias_ver');
+      case '/api/rd/faturamento': return rpc('rd_faturamento_ver');
     }
     if (me.perfil === 6) {   // o motorista só usa a área dele: nada de painel, filtros ou datas guardadas
       if (rota === '/api/me') return me;
