@@ -408,6 +408,18 @@ const nuvem = (() => {
       throw falha(404, 'não encontrado');
     }
     await eu();
+    switch (rota) {   // redespacho: quem pode ver o quê é decidido no banco (rd_quem)
+      case '/api/rd/escala': return rpc('rd_escala', { p_seg: q.seg || null });
+      case '/api/rd/rv': return rpc('rd_rv', { p_ref: q.ref || null });
+      case '/api/rd/pernoites': return rpc('rd_pernoites', { p_de: q.de, p_ate: q.ate, p_matricula: q.matricula || null });
+      case '/api/rd/ferias': return rpc('rd_ferias_ver');
+    }
+    if (me.perfil === 6) {   // o motorista só usa a área dele: nada de painel, filtros ou datas guardadas
+      if (rota === '/api/me') return me;
+      if (rota === '/api/filtros') return { data_min: null, data_max: null, atualizado: '', equipes: [], pode_escolher_equipe: false };
+      if (rota === '/api/preferencias') return {};
+      throw falha(403, 'Acesso restrito à área do motorista.');
+    }
     switch (rota) {
       case '/api/me': return me;
       case '/api/preferencias': return rpc('minhas_datas');
