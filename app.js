@@ -97,6 +97,8 @@ const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 
 function itensMenu() {
   const me = estado.me;
+  if (me.perfil === 6) return [['Minha área', [['rd-escala', 'Minha escala', 'calendario'], ['rd-rv', 'Minha RV', 'moeda'],
+    ['rd-pernoites', 'Meus pernoites', 'cama'], ['rd-ferias', 'Minhas férias', 'sol']]]];
   const g = [
     ['Indicadores', [
       ['home', 'Visão geral', 'home'], ['otif', 'OTIF Geral', 'alvo'], ['otif-td', 'OTIF por TD / Área', 'mapa'],
@@ -106,6 +108,8 @@ function itensMenu() {
     ['Lançamentos', [['impactos', 'Motivos / Impactos', 'lapis'],
       ['viagem-agregado', 'Viagem de agregado', 'van'], ['hospedagem', 'Solicitação de hospedagem', 'cama']]],
   ];
+  if (me.perfil === 1) g.push(['Redespacho · Indicadores', [['rd-escala', 'Escala', 'calendario'], ['rd-rv', 'RV dos motoristas', 'moeda'],
+    ['rd-extras', 'Extras', 'moeda'], ['rd-pernoites', 'Diárias de pernoite', 'cama'], ['rd-ferias', 'Férias', 'sol']]]);
   if (me.perfil === 1) g.push(['Administração', [['usuarios', 'Usuários e perfis', 'grupo'], ['fontes', 'Fontes de dados', 'banco']]]);
   return g;
 }
@@ -130,7 +134,7 @@ function montarLayout() {
           <label class="f-data">De <input type="date" id="f-de"></label>
           <label class="f-data">Até <input type="date" id="f-ate"></label>
           ${me.ve_tudo ? `<label>Equipe <select id="f-eq"><option value="">Todas</option>${estado.filtros.equipes.map(e => `<option>${esc(e)}</option>`).join('')}</select></label>`
-            : `<span class="chip">Equipe: ${esc(me.equipe || '—')}</span>`}
+            : me.perfil === 6 ? '' : `<span class="chip">Equipe: ${esc(me.equipe || '—')}</span>`}
         </div>
       </header>
       <section class="conteudo" id="conteudo"></section>
@@ -1077,11 +1081,165 @@ PAG.hospedagem = { t: 'Solicitação de hospedagem', s: 'Lista de pernoites, apr
   };
 } };
 
+﻿/* ------------------------------------------------------------------ redespacho (nuvem): área do motorista e consultas do ADM
+   O montar_site.py coloca este arquivo dentro do app.js. Regras e cálculos ficam no banco (12_redespacho_consulta.sql). */
+const RD = { seg: '', ref: '', de: '', ate: '', mot: '' };
+const rdMot = () => estado.me && estado.me.perfil === 6;
+const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const MESES_RD = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MESES_LONGOS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const rdD = s => new Date(s + 'T12:00:00');
+const rdIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const rdSoma = (s, n) => { const d = rdD(s); d.setDate(d.getDate() + n); return rdIso(d); };
+const rdBR = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : '';
+const rdBRano = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '';
+const rdHoje = () => rdIso(new Date());
+/* segunda da semana a mostrar: de segunda a sexta a semana corrente; sábado e domingo, a seguinte (como no Lovable) */
+function rdSegPadrao() {
+  const d = new Date(), w = d.getDay();
+  d.setDate(d.getDate() + (w === 0 ? 1 : w === 6 ? 2 : 1 - w));
+  return rdIso(d);
+}
+/* períodos da RV (21 a 20), do atual para trás; o nome é o mês em que termina */
+function rdPeriodos(n = 12) {
+  const h = new Date(), fim = new Date(h.getFullYear(), h.getMonth() + (h.getDate() > 20 ? 1 : 0), 20, 12), out = [];
+  for (let i = 0; i < n; i++) {
+    const f = new Date(fim.getFullYear(), fim.getMonth() - i, 20, 12), ini = new Date(f.getFullYear(), f.getMonth() - 1, 21, 12);
+    out.push({ ref: rdIso(f), nome: `${MESES_RD[f.getMonth()]}/${String(f.getFullYear()).slice(2)}`, txt: `${rdBR(rdIso(ini))} a ${rdBR(rdIso(f))}`, de: rdIso(ini), ate: rdIso(f) });
+  }
+  return out;
+}
+const rdPeriodoSel = () => {
+  const ps = rdPeriodos();
+  return `<label>Período da RV <select id="rd-ref">${ps.map((p, i) => `<option value="${p.ref}" ${p.ref === (RD.ref || ps[0].ref) ? 'selected' : ''}>${i === 0 ? 'Atual' : i === 1 ? 'Anterior' : p.nome} · ${p.txt}</option>`).join('')}</select></label>`;
+};
+const rdBarra = html => `<div class="filtros rd-filtro">${html}</div>`;
+Object.assign(ic, {
+  calendario: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  moeda: '<circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .8 3 2-1.3 2-3 2c-1.4 0-2.5-.5-3-1.5M12 6v2M12 16v2"/>',
+  sol: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+});
+/* qual página abre: o motorista só a área dele; o redespacho do ADM só para o ADM */
+function rdRota(r) {
+  const me = estado.me, rd = /^rd-/.test(r || '');
+  if (me.perfil === 6) return PAG[r] && rd && r !== 'rd-extras' ? r : 'rd-escala';
+  if (rd) return PAG[r] && me.perfil === 1 ? r : 'home';
+  return PAG[r] && !(['usuarios', 'fontes'].includes(r) && me.perfil !== 1) ? r : 'home';
+}
+const rdTipo = v => v.tipo === 'Extra' ? `<span class="chip al">Extra${v.status === 'PENDENTE' ? ' · pendente de aprovação' : ''}</span>` : '';
+
+/* ---------------------------------------------------------------- escala da semana */
+PAG['rd-escala'] = { t: 'Escala', s: 'Trechos da semana', semData: true, async r(el) {
+  if (!RD.seg) RD.seg = rdSegPadrao();
+  const d = await api('/api/rd/escala?' + new URLSearchParams({ seg: RD.seg })), adm = d.papel === 'adm';
+  if ($('#titulo small')) $('#titulo small').textContent = adm ? 'Escala de todos os motoristas' : 'Seus trechos da semana';
+  const placa = Object.fromEntries(d.motoristas.map(m => [m.matricula, m.placa]));
+  const dias = [0, 1, 2, 3, 4, 5, 6].map(i => rdSoma(d.seg, i)).filter((dia, i) => i < 5 || d.viagens.some(v => v.data === dia));
+  const card = dia => {
+    const vs = d.viagens.filter(v => v.data === dia), w = rdD(dia).getDay();
+    const sem = adm ? d.motoristas.filter(m => !vs.some(v => v.matricula === m.matricula)).map(m => m.nome.split(' ')[0]) : [];
+    return `<div class="painel rd-dia ${dia === d.hoje ? 'hoje' : ''}"><h3>${DIAS[w]}<span class="acoes">${rdBR(dia)}${dia === d.hoje ? ' · hoje' : ''}</span></h3>
+      ${vs.length ? vs.map(v => `<div class="rd-viagem">${adm ? `<div class="rd-quem"><b>${esc(v.motorista)}</b><small>${esc(v.matricula || '')}${placa[v.matricula] ? ' · ' + esc(placa[v.matricula]) : ''}</small></div>` : ''}
+        <div class="rd-trecho">${esc(v.trecho)} ${rdTipo(v)}</div></div>`).join('')
+        : `<div class="vazio">${adm ? 'Nenhum motorista escalado' : 'Sem trecho programado'}</div>`}
+      ${sem.length && vs.length ? `<div class="rd-sem">Sem escala: ${esc(sem.join(', '))}</div>` : ''}</div>`;
+  };
+  const fim = rdSoma(d.seg, 4);
+  el.innerHTML = rdBarra(`<button class="btn sec mini" id="rd-ant" aria-label="Semana anterior">‹</button><b>Semana de ${rdBR(d.seg)} a ${rdBR(fim)}</b>
+      <button class="btn sec mini" id="rd-prox" aria-label="Próxima semana">›</button>${RD.seg !== rdSegPadrao() ? '<button class="btn sec mini" id="rd-hoje">Esta semana</button>' : ''}`)
+    + (d.viagens.length ? '' : '<div class="info">Sem escala programada até o momento. A escala desta semana ainda está em construção.</div>')
+    + `<div class="rd-semana">${dias.map(card).join('')}</div>`;
+  $('#rd-ant').onclick = () => { RD.seg = rdSoma(d.seg, -7); rota(); };
+  $('#rd-prox').onclick = () => { RD.seg = rdSoma(d.seg, 7); rota(); };
+  if ($('#rd-hoje')) $('#rd-hoje').onclick = () => { RD.seg = rdSegPadrao(); rota(); };
+} };
+
+/* ---------------------------------------------------------------- RV */
+PAG['rd-rv'] = { t: 'RV', s: 'Remuneração variável do período (21 a 20)', semData: true, async r(el) {
+  const d = await api('/api/rd/rv?' + new URLSearchParams({ ref: RD.ref })), adm = d.papel === 'adm';
+  const eu = d.por_motorista.find(m => m.matricula === d.eu);
+  const pend = d.extras.filter(x => x.status === 'PENDENTE');
+  const ext = d.extras.filter(x => x.status === 'APROVADA');
+  const formula = `${moeda(d.total_normais)} ÷ ${d.divisor} motoristas`;
+  const kpis = adm ? `<div class="kpis">
+      ${kpi('Total das viagens normais', moeda(d.total_normais), `${num(d.qt_normais)} viagem(ns)`, { destaque: true })}
+      ${kpi('RV por motorista', moeda(d.rv), formula)}
+      ${kpi('Extras', moeda(ext.reduce((s, x) => s + x.valor, 0)), `${num(ext.length)} trecho(s) · fora da soma da RV`)}</div>`
+    : `<div class="kpis">
+      ${kpi('Sua RV no período', moeda((d.rv || 0) + (eu ? eu.extras : 0)), `RV ${moeda(d.rv)} + extras ${moeda(eu ? eu.extras : 0)}`, { destaque: true })}
+      ${kpi('RV equalizada', moeda(d.rv), formula)}
+      ${kpi('Suas extras', moeda(eu ? eu.extras : 0), `${num(eu ? eu.qt_extras : 0)} trecho(s) aprovado(s) · fora da soma da RV`)}
+      ${kpi('Suas viagens normais', num(eu ? eu.viagens : 0), `de ${num(d.qt_normais)} no período`)}</div>`;
+  const porMot = !adm ? '' : painel('Por motorista <small>valor = RV + extras do motorista</small>', tabela('rd-t-mot', [
+    { k: 'nome', t: 'Motorista' }, { k: 'viagens', t: 'Viagens normais', r: 1, f: num }, { k: 'extras', t: 'Extras', r: 1, f: (v, l) => `${moeda(v)} <small>(${num(l.qt_extras)})</small>` },
+    { k: 'total', t: 'Valor', r: 1, f: v => `<b>${moeda(v)}</b>` }], d.por_motorista.map(m => ({ ...m, total: (d.rv || 0) + m.extras })), { busca: false }), 'c12');
+  const extras = painel(adm ? 'Extras do período' : 'Suas extras <small>não entram na soma da RV</small>', (pend.length && !adm ? `<div class="aviso">${pend.length} extra(s) pendente(s) de aprovação: só contam depois de aprovadas.</div>` : '')
+    + tabela('rd-t-ext', [{ k: 'data', t: 'Data', f: rdBR }, { k: 'trecho', t: 'Trecho' }, ...(adm ? [{ k: 'motorista', t: 'Motorista' }] : []),
+      { k: 'status', t: 'Situação', f: v => v === 'PENDENTE' ? '<span class="chip al">pendente de aprovação</span>' : '<span class="chip ok">aprovada</span>' },
+      { k: 'valor', t: 'Valor', r: 1, f: moeda }], d.extras, { busca: adm }), 'c12');
+  const normais = painel('Todas as viagens normais do período <small>entram na soma da RV</small>', tabela('rd-t-norm', [
+    { k: 'data', t: 'Data', f: rdBR }, { k: 'trecho', t: 'Trecho' },
+    { k: 'motorista', t: 'Motorista', f: (v, l) => v ? (l.minha && !adm ? `<b class="rd-minha">${esc(v)}</b>` : esc(v)) : '<span class="rd-oculto">Motorista oculto</span>' },
+    { k: 'valor', t: 'Valor', r: 1, f: moeda }], d.normais, { busca: adm, limite: 500 }), 'c12');
+  el.innerHTML = rdBarra(rdPeriodoSel() + `<span class="chip">${rdBRano(d.de)} a ${rdBRano(d.ate)}</span>`) + kpis
+    + `<div class="grade">${porMot}${extras}${normais}</div>`;
+  $('#rd-ref').onchange = e => { RD.ref = e.target.value; rota(); };
+} };
+
+/* ---------------------------------------------------------------- extras (ADM): por motorista */
+PAG['rd-extras'] = { t: 'Extras', s: 'Trechos extras: fora da soma da RV', semData: true, async r(el) {
+  const d = await api('/api/rd/rv?' + new URLSearchParams({ ref: RD.ref }));
+  const ap = d.extras.filter(x => x.status === 'APROVADA'), pend = d.extras.filter(x => x.status === 'PENDENTE');
+  const por = d.por_motorista.filter(m => m.qt_extras).sort((a, b) => b.extras - a.extras);
+  el.innerHTML = rdBarra(rdPeriodoSel()) + `<div class="kpis">
+      ${kpi('Total de extras', moeda(ap.reduce((s, x) => s + x.valor, 0)), `${num(ap.length)} trecho(s) aprovado(s)`, { destaque: true })}
+      ${kpi('Pendentes de aprovação', num(pend.length), moeda(pend.reduce((s, x) => s + x.valor, 0)))}</div>
+    <div class="grade">${painel('Por motorista', barras(por.map(m => ({ n: m.nome, v: m.extras, q: m.qt_extras })), { fmt: moeda, cor: 'var(--ouro)', extra: i => `${num(i.q)} trecho(s)` }), 'c5')}
+    ${painel('Todos os trechos extras', tabela('rd-t-ext2', [{ k: 'data', t: 'Data', f: rdBR }, { k: 'trecho', t: 'Trecho' }, { k: 'motorista', t: 'Motorista' },
+      { k: 'status', t: 'Situação', f: v => v === 'PENDENTE' ? '<span class="chip al">pendente</span>' : '<span class="chip ok">aprovada</span>' },
+      { k: 'valor', t: 'Valor', r: 1, f: moeda }], d.extras, { limite: 500 }), 'c12')}</div>`;
+  $('#rd-ref').onchange = e => { RD.ref = e.target.value; rota(); };
+} };
+
+/* ---------------------------------------------------------------- pernoites (diárias de R$ 90) */
+PAG['rd-pernoites'] = { t: 'Pernoites', s: 'Diária de R$ 90,00 por pernoite', semData: true, async r(el) {
+  const p0 = rdPeriodos(1)[0];
+  if (!RD.de) { RD.de = p0.de; RD.ate = p0.ate; }
+  const d = await api('/api/rd/pernoites?' + new URLSearchParams({ de: RD.de, ate: RD.ate, matricula: RD.mot })), adm = d.papel === 'adm';
+  const porMot = !adm ? '' : painel('Por motorista', barras(Object.values(d.linhas.reduce((a, l) => {
+      (a[l.motorista] ||= { n: l.motorista, v: 0 }).v += l.qtd; return a; }, {})).sort((a, b) => b.v - a.v),
+    { fmt: v => `${num(v)} · ${moeda(v * d.diaria)}` }), 'c5');
+  el.innerHTML = rdBarra(`<label>De <input type="date" id="rd-de" value="${RD.de}"></label><label>Até <input type="date" id="rd-ate" value="${RD.ate}"></label>
+      ${adm ? `<label>Motorista <select id="rd-mot"><option value="">Todos</option>${d.motoristas.map(m => `<option value="${esc(m.matricula)}" ${m.matricula === RD.mot ? 'selected' : ''}>${esc(m.nome)}</option>`).join('')}</select></label>` : ''}
+      <button class="btn sec mini" id="rd-per">Período da RV atual</button>`)
+    + `<div class="kpis">${kpi(adm ? 'Pernoites' : 'Seus pernoites', num(d.qtd), `${rdBRano(d.de)} a ${rdBRano(d.ate)}`, { destaque: true })}
+      ${kpi(adm ? 'Total das diárias' : 'Total a receber', moeda(d.total), `${num(d.qtd)} × ${moeda(d.diaria)}`)}</div>
+    <div class="grade">${porMot}${painel('Pernoites', tabela('rd-t-pn', [{ k: 'data', t: 'Data', f: rdBRano }, ...(adm ? [{ k: 'motorista', t: 'Motorista' }] : []),
+      { k: 'cidade', t: 'Cidade' }, { k: 'trecho', t: 'Trecho' }, { k: 'qtd', t: 'Pernoites', r: 1, f: num }, { k: 'valor', t: 'Diária', r: 1, f: moeda }],
+      d.linhas, { busca: adm, limite: 1000 }), adm ? 'c7' : 'c12')}</div>`;
+  $('#rd-de').onchange = $('#rd-ate').onchange = () => { RD.de = $('#rd-de').value; RD.ate = $('#rd-ate').value; if (RD.de && RD.ate) rota(); };
+  if ($('#rd-mot')) $('#rd-mot').onchange = e => { RD.mot = e.target.value; rota(); };
+  $('#rd-per').onclick = () => { RD.de = p0.de; RD.ate = p0.ate; rota(); };
+} };
+
+/* ---------------------------------------------------------------- férias */
+PAG['rd-ferias'] = { t: 'Férias', s: 'Cronograma de férias', semData: true, async r(el) {
+  const d = await api('/api/rd/ferias');
+  if (d.papel === 'motorista') {
+    const ms = d.meses.map(m => `${MESES_LONGOS[+m.slice(5, 7) - 1]} de ${m.slice(0, 4)}`);
+    el.innerHTML = `<div class="kpis">${kpi('Suas férias', ms.length ? esc(ms.join(' e ')) : 'Férias ainda não programadas', ms.length ? 'Mês(es) programado(s)' : '', { destaque: true })}</div>`;
+    return;
+  }
+  el.innerHTML = painel('Cronograma <small>em vermelho, fim depois do limite concessivo</small>', tabela('rd-t-fer', [
+    { k: 'funcionario', t: 'Funcionário' }, { k: 'matricula', t: 'Matrícula', f: v => v ? esc(v) : '<span class="rd-oculto">sem vínculo com motorista</span>' },
+    { k: 'inicio', t: 'Início', f: rdBRano }, { k: 'fim', t: 'Fim', f: (v, l) => l.estoura ? `<b style="color:var(--ruim)">${rdBRano(v)}</b>` : rdBRano(v) },
+    { k: 'dias', t: 'Dias / vendidos', r: 1, f: (v, l) => `${v} / ${l.vendidos}` }, { k: 'limite', t: 'Limite concessivo', f: rdBRano }], d.linhas, { busca: false }), 'c12');
+} };
 /* ------------------------------------------------------------------ roteamento */
 async function rota() {
   if (!estado.me) return;
   const [r, arg] = (location.hash.slice(1) || 'home').split('/');
-  const nome = PAG[r] && !(['usuarios', 'fontes'].includes(r) && estado.me.perfil !== 1) ? r : 'home';
+  const nome = rdRota(r);
   document.querySelectorAll('.menu a').forEach(a => a.classList.toggle('ativo', a.dataset.r === nome));
   $('#app')?.classList.remove('aberto');
   const p = PAG[nome];
