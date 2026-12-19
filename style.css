@@ -195,3 +195,20 @@ td input:focus, td select:focus { outline: 2px solid var(--azul); border-color: 
 .zap-faixa { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
 a.zap-btn { background: #157347; color: #fff; text-decoration: none; display: inline-block; }
 a.zap-btn:hover { background: #0f5a37; }
+
+/* ---------- redespacho (área do motorista) */
+.rd-filtro { background: var(--card); border: 1px solid var(--borda); border-radius: var(--raio); padding: 8px 12px; margin-bottom: 14px; }
+.rd-semana { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.rd-dia { padding: 0; overflow: hidden; }
+.rd-dia h3 { background: var(--navy); color: #fff; margin: 0; padding: 9px 14px; font-size: 14px; }
+.rd-dia h3 .acoes { color: #c9d6e3; font-weight: 600; font-size: 12px; }
+.rd-dia.hoje h3 { background: var(--azul-esc); }
+.rd-dia.hoje h3 .acoes { color: var(--ouro); }
+.rd-dia .vazio { padding: 14px; }
+.rd-viagem { padding: 9px 14px; border-bottom: 1px solid var(--borda); }
+.rd-quem { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.rd-quem small { color: var(--sub); white-space: nowrap; }
+.rd-trecho { color: var(--azul-esc); font-weight: 600; font-size: 13px; }
+.rd-sem { padding: 8px 14px; font-size: 12px; color: var(--sub); background: #f8fafc; }
+.rd-oculto { color: var(--sub); font-style: italic; }
+.rd-minha { color: var(--azul-esc); }
