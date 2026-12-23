@@ -223,3 +223,11 @@ a.zap-btn:hover { background: #0f5a37; }
 /* falsa inadimplência: coluna do texto com largura fixa, para as barras serem comparáveis */
 .fi .barras .l { grid-template-columns: 130px minmax(0, 1fr) 200px; }
 @media (max-width: 760px) { .fi .barras .l { grid-template-columns: 90px minmax(0, 1fr) 130px; } .fi .barras .x small { white-space: normal; } }
+/* gráficos que se filtram (nuvem: cruzado.js) */
+.xf { cursor: pointer; } .xf:focus-visible { outline: 2px solid var(--azul); outline-offset: 1px; border-radius: 3px; }
+.barras .xf:hover, .rd-var .xf:hover, .colunas .xf:hover { background: #eaf3fa; }
+.xf-ativo .xf:not(.xf-sel) { opacity: .35; } .xf-ativo .xf-sel .n, .xf-ativo .xf-sel .cn { font-weight: 800; }
+.xf-alvo, .xf-ativo .xf-alvo:not(.xf-sel) { opacity: 0; } .linha circle.xf-ponto { fill: var(--s4); stroke: var(--s4); }
+.xf-barra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 32px; margin-bottom: 8px; font-size: 12px; color: var(--sub); }
+@media (hover: none), (max-width: 600px) { .xf-ctrl { display: none; } }
+.xf-chip { border: 0; cursor: pointer; font-family: inherit; color: var(--txt); padding: 5px 10px; } .xf-chip:hover { background: #dfe7ef; }
