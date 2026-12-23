@@ -1331,6 +1331,57 @@ PAG.falsa = { t: 'Falsa inadimplência', s: 'Notas em aberto, com BR e superviso
   };
   desenhar();
 } };
+
+/* ------------------------------------------------------------------ Trânsito e Falta e Sobra no padrão do Not Delivered (nuvem)
+   Substituem as telas do app.js: filtro e arquivo no topo, cards, supervisor e área, tabela com Exportar Excel. */
+const semNome = (l, nome) => l.map(x => ({ ...x, k: x.k === '(sem)' ? nome : x.k }));
+const supTd = v => esc(v || 'Sem supervisor');
+const selFiltro = (id, nome, vazio, lista, sel) => `<label>${nome} <select id="${id}">${opcoes(lista, sel, vazio)}</select></label>`;
+
+PAG.transito = { t: 'Trânsito', s: 'Base Trânsito (reversa) por supervisor', async r(el, arg) {
+  const [area, aging] = [...arg.split('|'), ''];
+  const d = await api('/api/transito?' + qs({ area, aging }));
+  el.innerHTML = `<div class="filtros" style="margin-bottom:12px">${selFiltro('f-area', 'Área', 'Todas', d.areas, area)}${selFiltro('f-aging', 'Aging', 'Todos', d.agings, aging)}
+    <span class="chip">Arquivos: ${d.arquivos.map(esc).join(' · ')}</span></div>
+    <div class="kpis">${kpi('NFs em trânsito', num(d.qt_nf), '', { destaque: true })}${kpi('Volume', num1(d.volume))}${kpi('Valor total', moeda(d.valor))}
+      ${kpi('Fora do SLA', num(d.fora_sla), d.sem_data ? `${num(d.sem_data)} sem data de entrega` : '')}</div>
+    ${d.sem_data ? `<div class="info">${num(d.sem_data)} nota(s) estão sem data de entrega na planilha, que por isso as classifica como "Acima de 30 dias". Os dias delas aparecem como "—".</div>` : ''}
+    ${d.sem_supervisor ? `<div class="aviso">${num(d.sem_supervisor)} nota(s) sem supervisor: o BR não está na base Supervisor x BR ou a nota não foi encontrada no folhão.</div>` : ''}
+    <div class="grade">
+      ${painel('Por supervisor', barrasDuplas(d.por_supervisor, { k: 'qt', n: 'NFs', c: 'var(--s1)' }, { k: 'fora', n: 'Fora do SLA', c: 'var(--s4)' }, num), 'c6')}
+      ${painel('Por área', barras(semNome(d.por_area, 'Sem área').map(a => ({ n: a.k, v: a.qt }))), 'c6')}
+      ${painel('Por aging', barras(d.por_aging.map(a => ({ n: a.k, v: a.qt, c: /fora|aten|baixar/i.test(a.k) ? 'var(--s4)' : 'var(--s1)' }))), 'c6')}
+      ${painel('Por cidade <small>top 15</small>', barras(d.por_cidade.map(a => ({ n: a.k, v: a.qt })), { cor: 'var(--s3)' }), 'c6')}
+      ${painel('Notas', tabela('t-tr', [
+        { k: 'dias', t: 'Dias', r: 1, f: v => v == null ? '—' : `<span class="chip ${v > 20 ? 'ru' : v > 10 ? 'al' : 'ok'}">${num(v)}</span>` },
+        { k: 'supervisor', t: 'Supervisor', f: supTd }, { k: 'data_entrega', t: 'Entrega' }, { k: 'nf_original', t: 'NF' }, { k: 'br', t: 'BR', f: v => esc(v || '—') },
+        { k: 'recebedor', t: 'Cliente' }, { k: 'cidade', t: 'Cidade' }, { k: 'area', t: 'Área' }, { k: 'origem', t: 'Origem' }, { k: 'destino', t: 'Destino' },
+        { k: 'aging', t: 'Aging' }, { k: 'vol', t: 'Volume', r: 1, f: num1 }, { k: 'valor', t: 'Valor da nota', r: 1, f: moeda }, { k: 'devolutiva', t: 'Devolutiva BAT' }], d.linhas), 'c12',
+        `<a class="btn sec" href="/api/transito/exportar?${qs({ area, aging })}">Exportar Excel</a>`)}
+    </div>`;
+  const ir = () => { location.hash = 'transito/' + encodeURIComponent($('#f-area').value + '|' + $('#f-aging').value); };
+  $('#f-area').onchange = $('#f-aging').onchange = ir;
+} };
+
+PAG['falta-sobra'] = { t: 'Falta e Sobra', s: 'Discrepâncias por supervisor e carro (BR)', async r(el, arg) {
+  const area = arg || '', d = await api('/api/falta-sobra?' + qs({ area }));
+  const F = { k: 'falta', n: 'Falta', c: 'var(--s4)' }, S = { k: 'sobra', n: 'Sobra', c: 'var(--s1)' };
+  el.innerHTML = `<div class="filtros" style="margin-bottom:12px">${selFiltro('f-area', 'Área', 'Todas', d.areas, area)}<span class="chip">Arquivos: Falta e Sobra.xlsx</span></div>
+    <div class="kpis">${kpi('Lançamentos', num(d.qt), '', { destaque: true })}${kpi('Falta', moeda(d.falta), `${num(d.qt_falta)} lançamento(s)`)}${kpi('Sobra', moeda(d.sobra), `${num(d.qt_sobra)} lançamento(s)`)}${kpi('Diferença', moeda(d.diferenca), 'Falta − Sobra')}</div>
+    ${d.sem_supervisor ? `<div class="aviso">${num(d.sem_supervisor)} lançamento(s) sem supervisor: o BR não está na base Supervisor x BR.</div>` : ''}
+    <div class="grade">
+      ${painel('Por supervisor', barrasDuplas(d.por_supervisor, F, S), 'c6')}
+      ${painel('Por área', barrasDuplas(semNome(d.por_area, 'Sem área'), F, S), 'c6')}
+      ${painel('Por carro (BR) <small>top 15</small>', barrasDuplas(d.por_carro.slice(0, 15), F, S), 'c6')}
+      ${painel('Por cidade <small>top 15</small>', barrasDuplas(semNome(d.por_cidade, 'Sem cidade').slice(0, 15), F, S), 'c6')}
+      ${painel('Lançamentos', tabela('t-fs', [
+        { k: 'aging', t: 'Aging', r: 1 }, { k: 'supervisor', t: 'Supervisor', f: supTd }, { k: 'data', t: 'Data PC' }, { k: 'carro', t: 'BR' }, { k: 'cidade', t: 'Cidade' }, { k: 'area', t: 'Área' },
+        { k: 'tipo', t: 'Tipo', f: v => `<span class="chip ${v === 'FALTA' ? 'ru' : 'ok'}">${esc(v)}</span>` }, { k: 'valor', t: 'Valor', r: 1, f: moeda },
+        { k: 'classificacao', t: 'Classificação' }, { k: 'desvio', t: 'Desvio' }, { k: 'status', t: 'Status' }, { k: 'coordenador', t: 'Coordenador/GTV' }], d.linhas), 'c12',
+        `<a class="btn sec" href="/api/falta-sobra/exportar?${qs({ area })}">Exportar Excel</a>`)}
+    </div>`;
+  $('#f-area').onchange = e => { location.hash = 'falta-sobra/' + encodeURIComponent(e.target.value); };
+} };
 /* ------------------------------------------------------------------ roteamento */
 async function rota() {
   if (!estado.me) return;
