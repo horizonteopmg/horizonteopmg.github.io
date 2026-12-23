@@ -56,6 +56,31 @@ const nuvem = (() => {
   });
   const contar = (ls, f) => [...porGrupo(ls, f)].map(([k, g]) => ({ k, qt: g.length })).sort((a, b) => b.qt - a.qt);
 
+  /* gráficos que se filtram (cruzado.js manda a seleção em q.x = { campo: [valores] }).
+     campos: campo -> linha => valor ou [valores] (undefined = não se aplica); graficos: campo -> resultados que esse campo não filtra;
+     calc(passa) monta tudo com as linhas que passam. */
+  function cruzar(q, campos, graficos, calc) {
+    let sel = {};
+    try { sel = JSON.parse(q.x || '{}'); } catch { /* seleção ilegível: sem filtro */ }
+    const ativos = Object.keys(sel).filter(d => campos[d] && Array.isArray(sel[d]) && sel[d].length);
+    const passa = exceto => l => ativos.every(d => {
+      if (d === exceto) return true;
+      const v = campos[d](l);
+      return v === undefined || (Array.isArray(v) ? v.some(i => sel[d].includes(i)) : sel[d].includes(v));
+    });
+    const r = calc(passa(null));
+    for (const d of ativos) if (graficos[d]) { const c = calc(passa(d)); for (const g of graficos[d]) r[g] = c[g]; }
+    return r;
+  }
+  /* agregados e pernoites vêm do banco a cada consulta: o clique num gráfico reaproveita as linhas que já estão na tela */
+  let ultimas = {};
+  async function linhasDaTela(nome, q, busca) {
+    const { x, ...resto } = q, chave = nome + JSON.stringify(resto);
+    if (!(x && ultimas.chave === chave && Date.now() - ultimas.em < TEMPO_CACHE)) ultimas = { chave, linhas: await busca(), em: Date.now() };
+    return ultimas.linhas;
+  }
+  const ou = (v, vazio = '(sem)') => v || vazio;
+
   /* ---------------------------------------------------------------- sessão */
   let me = null, cfg = null, painel = null, motivos = null;
   const email = m => `${m}@${C.dominio}`;
@@ -168,10 +193,11 @@ const nuvem = (() => {
       qt_sinistrada: s.qt_sinistrada, pct_entregue: div(s.qt_entregue, s.qt_geral), pct_devolvido: div(s.qt_devolvida, s.qt_geral),
       pct_reprogramado: div(s.qt_reprogramada, s.qt_geral) };
   }
+  const rotMes = d => `${MES3[+d.slice(5, 7) - 1]}/${d.slice(2, 4)}`;
   function otifMensal(ls) {
     const g = new Map();
     for (const l of ls) if (l.data) { const k = l.data.slice(0, 7); if (!g.has(k)) g.set(k, []); g.get(k).push(l); }
-    return [...g].sort((a, b) => cmp(a[0], b[0])).map(([k, v]) => ({ mes: `${MES3[+k.slice(5) - 1]}/${k.slice(2, 4)}`, otif: medidas(v).otif,
+    return [...g].sort((a, b) => cmp(a[0], b[0])).map(([k, v]) => ({ mes: rotMes(k), otif: medidas(v).otif,
       qt: soma(v, l => l.qt_geral) }));
   }
 
@@ -181,7 +207,13 @@ const nuvem = (() => {
     return { P, eq, linhas: filtra(P.otif), pendentes: filtra(P.pendentes) };
   }
   async function apiOtif(q) {
-    const { eq, linhas, pendentes: pend } = await otifFiltrado(q), imp = (await dadosMotivos()).por_invoice;
+    const { eq, linhas, pendentes } = await otifFiltrado(q), imp = (await dadosMotivos()).por_invoice;
+    const motivo = l => l.invoice === undefined ? undefined : normalizar((imp[l.invoice] || {}).motivo) || '(sem motivo)';   // só as NFs not delivered têm motivo
+    return cruzar(q, { supervisor: l => l.equipes, br: l => ou(l.br), area: l => ou(l.area), mes: l => l.data ? rotMes(l.data) : null, motivo },
+      { supervisor: ['por_supervisor'], br: ['por_br'], area: ['por_area'], mes: ['mensal'], motivo: ['motivos'] },
+      passa => calcOtif(eq, linhas.filter(passa), pendentes.filter(passa), imp));
+  }
+  function calcOtif(eq, linhas, pend, imp) {
     const porSup = (eq ? [eq] : equipesLista()).map(e => {
       const m = medidas(linhas.filter(l => l.equipes.includes(e)));
       return { equipe: e, otif: m.otif, pct_reprogramado: m.pct_reprogramado, qt_reprogramada: m.qt_reprogramada, qt_geral: m.qt_geral, vl_total: m.vl_total };
@@ -203,7 +235,8 @@ const nuvem = (() => {
   async function apiHome(q) {
     const o = await apiOtif(q), P = await dadosPainel(), [de, ate] = periodo(q), eq = escopo(q);
     const nf = filtraEquipe(P.nf, eq), tr = filtraEquipe(P.transito, eq), sv = filtraEquipe(P.sav, eq);
-    const fs = filtraEquipe(P.falta_sobra, eq).filter(l => noPeriodo(l.data, de, ate) || l.data == null);
+    const meses = q.x ? JSON.parse(q.x).mes : null;
+    const fs = filtraEquipe(P.falta_sobra, eq).filter(l => (noPeriodo(l.data, de, ate) || l.data == null) && (!meses || (l.data && meses.includes(rotMes(l.data)))));
     return { otif: o.medidas, mensal: o.mensal, por_supervisor: o.por_supervisor,
       nf_sem_status: nf.filter(l => l.invoice).length,
       falta: soma(fs.filter(l => l.tipo === 'FALTA'), l => l.valor), sobra: soma(fs.filter(l => l.tipo === 'SOBRA'), l => l.valor),
@@ -215,13 +248,13 @@ const nuvem = (() => {
     const P = await dadosPainel(), eq = escopo(q), imp = (await dadosMotivos()).por_invoice;
     let ls = filtraEquipe(P.nf, eq);
     if (q.area) ls = ls.filter(l => l.area === q.area);
-    const a3 = l => (l.dias || 0) >= 3;
-    return { qt_nf: ls.filter(l => l.invoice).length, volume: soma(ls, l => l.vol), acima_3_dias: ls.filter(a3).length,
+    const a3 = l => (l.dias || 0) >= 3, base = ls;
+    return cruzar(q, { supervisor: l => ou(l.supervisor), area: l => ou(l.area) }, { supervisor: ['por_supervisor'], area: ['por_area'] }, passa => { const ls = base.filter(passa); return { qt_nf: ls.filter(l => l.invoice).length, volume: soma(ls, l => l.vol), acima_3_dias: ls.filter(a3).length,
       por_supervisor: [...porGrupo(ls, l => l.supervisor)].sort((a, b) => cmp(a[0], b[0])).map(([k, g]) => ({ k, qt: g.length, acima_3: g.filter(a3).length })),
       por_area: contar(ls, l => l.area), areas: P.meta.nf_areas || [],
       linhas: [...ls].sort((a, b) => (b.dias || 0) - (a.dias || 0)).map(l => ({ invoice: l.invoice, supervisor: l.supervisor, br: l.br, cidade: l.cidade,
         planta: l.planta, retail: l.retail, zv: l.zv, vol: l.vol, valor: l.valor, dias: l.dias, area: l.area, data: fmtD(l.data), motivo: (imp[l.invoice] || {}).motivo ?? '' })),
-      arquivos: P.meta.nf_arquivos || [] };
+      arquivos: P.meta.nf_arquivos || [] }; });
   }
   const areasDe = ls => [...new Set(ls.map(l => l.area).filter(Boolean))].sort(cmp);
   /* uma linha por equipe e, se houver, uma "Sem supervisor" para o total fechar */
@@ -237,12 +270,14 @@ const nuvem = (() => {
     if (q.area) ls = ls.filter(l => l.area === q.area);
     if (q.aging) ls = ls.filter(l => l.aging === q.aging);
     const fora = l => /FORA DO SLA|ATENCAO|BAIXAR/.test(normalizar(l.aging));      // mesma regra da Visão geral
-    return { qt_nf: ls.filter(l => l.nf_original).length, valor: soma(ls, l => l.valor), volume: soma(ls, l => l.vol),
+    const base = ls;
+    return cruzar(q, { supervisor: l => (l.equipes || []).length ? l.equipes : 'Sem supervisor', area: l => ou(l.area, 'Sem área'), aging: l => ou(l.aging), cidade: l => ou(l.cidade) },
+      { supervisor: ['por_supervisor'], area: ['por_area'], aging: ['por_aging'], cidade: ['por_cidade'] }, passa => { const ls = base.filter(passa); return { qt_nf: ls.filter(l => l.nf_original).length, valor: soma(ls, l => l.valor), volume: soma(ls, l => l.vol),
       fora_sla: ls.filter(fora).length, sem_data: ls.filter(l => !l.data_entrega).length, sem_supervisor: ls.filter(l => !(l.equipes || []).length).length,
       por_supervisor: porSupervisor(ls, eq, g => ({ qt: g.length, fora: g.filter(fora).length })).filter(x => x.qt),
       por_area: contar(ls, l => l.area), por_aging: contar(ls, l => l.aging), por_cidade: contar(ls, l => l.cidade).slice(0, 15),
       areas, agings: P.meta.transito_agings || [], arquivos: P.meta.transito_arquivos || [],
-      linhas: [...ls].sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1)) };
+      linhas: [...ls].sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1)) }; });
   }
   async function apiFaltaSobra(q) {
     const P = await dadosPainel(), eq = escopo(q), [de, ate] = periodo(q);
@@ -250,24 +285,27 @@ const nuvem = (() => {
     const areas = areasDe(ls);
     if (q.area) ls = ls.filter(l => l.area === q.area);
     const fs = g => ({ falta: soma(g.filter(l => l.tipo === 'FALTA'), l => l.valor), sobra: soma(g.filter(l => l.tipo === 'SOBRA'), l => l.valor) });
-    const t = fs(ls);
-    return { ...t, diferenca: t.falta - t.sobra,
+    const base = ls;
+    return cruzar(q, { supervisor: l => (l.equipes || []).length ? l.equipes : 'Sem supervisor', area: l => ou(l.area, 'Sem área'), carro: l => ou(l.carro), cidade: l => ou(l.cidade, 'Sem cidade') },
+      { supervisor: ['por_supervisor'], area: ['por_area'], carro: ['por_carro'], cidade: ['por_cidade'] }, passa => { const ls = base.filter(passa), t = fs(ls); return { ...t, diferenca: t.falta - t.sobra,
       qt: ls.length, qt_falta: ls.filter(l => l.tipo === 'FALTA').length, qt_sobra: ls.filter(l => l.tipo === 'SOBRA').length, areas,
       sem_supervisor: ls.filter(l => !(l.equipes || []).length).length, por_supervisor: porSupervisor(ls, eq, fs),
       por_area: ordena([...porGrupo(ls, l => l.area)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
       por_carro: ordena([...porGrupo(ls, l => l.carro)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
       por_cidade: ordena([...porGrupo(ls, l => l.cidade)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
-      linhas: ls.map(l => ({ ...l, supervisor: (l.equipes || []).join(', '), data: fmtD(l.data) })) };
+      linhas: ls.map(l => ({ ...l, supervisor: (l.equipes || []).join(', '), data: fmtD(l.data) })) }; });
   }
   async function apiFalsa(q) {
     const d = await rpc('dados_falsa');
     return { meta: d.meta || {}, linhas: filtraEquipe(d.linhas, escopo(q)) };
   }
   async function apiSav(q) {
-    const P = await dadosPainel(), ls = filtraEquipe(P.sav, escopo(q));
-    const st = s => ls.filter(l => normalizar(l.status) === s).length;
+    const P = await dadosPainel(), base = filtraEquipe(P.sav, escopo(q));
+    return cruzar(q, { classificacao: l => ou(l.classificacao), supervisor: l => ou(l.bairro), tipo: l => ou(l.tipo) },
+      { classificacao: ['por_classificacao'], supervisor: ['por_supervisor'], tipo: ['por_tipo'] }, passa => {
+    const ls = base.filter(passa), st = s => ls.filter(l => normalizar(l.status) === s).length;
     return { total: ls.length, respondido: st('RESPONDIDO'), pendente: st('PENDENTE'),
-      por_classificacao: contar(ls, l => l.classificacao), por_supervisor: contar(ls, l => l.bairro), por_tipo: contar(ls, l => l.tipo), linhas: ls };
+      por_classificacao: contar(ls, l => l.classificacao), por_supervisor: contar(ls, l => l.bairro), por_tipo: contar(ls, l => l.tipo), linhas: ls }; });
   }
   async function apiImpactos(q) {
     const { pendentes } = await otifFiltrado(q), m = await dadosMotivos(), imp = m.por_invoice;
@@ -302,13 +340,18 @@ const nuvem = (() => {
   }
   const opcoesAg = () => ({ localidades: ag().localidades.filter(l => VE_TUDO.has(me.perfil) || equipeDaLocalidade(l) === me.equipe),
     bases: ag().localidades, custos: ag().centros_de_custo, veiculos: ['FIORINO', 'VAN'] });
+  const rotQzn = dia => { const [a, m, n] = quinzena(dia).split('-'); return `${n}ª qzn ${MESES[+m - 1].slice(0, 3)}/${a.slice(2)}`; };
+  const rotDia = d => `${d.slice(8)}/${d.slice(5, 7)}`;
+  const rotAg = l => `${l.placa} · ${l.proprietario}`;
+  const indicadorAgX = (q, ls) => cruzar(q, { quinzena: l => rotQzn(l.dia), custo: l => ou(l.custo), dia: l => rotDia(l.dia), agregado: rotAg, localidade: l => ou(l.localidade), veiculo: l => ou(l.veiculo) },
+    { quinzena: ['por_quinzena'], custo: ['por_custo'], dia: ['por_dia'], agregado: ['por_agregado'], localidade: ['por_localidade'], veiculo: ['por_veiculo'] }, passa => indicadorAg(ls.filter(passa)));
   function indicadorAg(ls) {
     const s = g => { const f = soma(g, l => l.frete), r = soma(g, l => l.rem);
       return { qt: g.length, frete: f, rem: r, margem: r - f, km: soma(g, l => l.km_rodado), km_extra: soma(g, l => l.km_extra) }; };
     const grupo = (chave, porK) => [...porGrupo(ls, chave)].map(([k, g]) => ({ k, ...s(g) }))
       .sort(porK ? (a, b) => cmp(a.k, b.k) : (a, b) => b.frete - a.frete);
     const t = s(ls), comKm = ls.filter(l => l.km_rodado), km = soma(comKm, l => l.km_rodado), hz = s(ls.filter(l => l.custo === 'Horizonte'));
-    const qz = grupo(l => quinzena(l.dia), true).map(x => { const [a, m, n] = x.k.split('-'); return { ...x, k: `${n}ª qzn ${MESES[+m - 1].slice(0, 3)}/${a.slice(2)}` }; });
+    const qz = grupo(l => quinzena(l.dia), true).map(x => { const [a, m, n] = x.k.split('-'); return { ...x, k: `${n}ª qzn ${MESES[+m - 1].slice(0, 3)}/${a.slice(2)}` }; });   // mesmo texto de rotQzn
     const dias = grupo(l => l.dia, true).map(x => ({ ...x, k: `${x.k.slice(8)}/${x.k.slice(5, 7)}` }));
     return { ...t, margem_pct: div(t.margem, t.rem), pct_km_extra: div(t.km_extra, km), custo_viagem: div(t.frete, t.qt),
       custo_km: div(soma(comKm, l => l.frete), km), ativos: new Set(ls.map(l => l.placa)).size, sem_km: ls.length - comKm.length,
@@ -358,6 +401,10 @@ const nuvem = (() => {
     if (!veTudo) func = func.filter(f => f.equipe === me.equipe);
     return { funcionarios: func, hoteis: hot, cidades: [...new Set(hot.map(h => h.cidade))].sort(cmp), bases };
   }
+  const ni = v => v || '(não informado)', rotMesPn = d => `${MESES[+d.slice(5, 7) - 1].slice(0, 3)}/${d.slice(2, 4)}`;
+  const indicadorPnX = (q, ls) => cruzar(q, { mes: l => rotMesPn(l.entrada), supervisor: l => ni(l.equipe), dia: l => rotDia(l.entrada), cidade: l => ni(l.cidade), hotel: l => ni(l.hotel),
+    funcionario: l => ni(l.funcionario), base: l => ni(l.base) },
+    { mes: ['por_mes'], supervisor: ['por_equipe'], dia: ['por_dia'], cidade: ['por_cidade'], hotel: ['por_hotel'], funcionario: ['por_funcionario'], base: ['por_base'] }, passa => indicadorPn(ls.filter(passa)));
   function indicadorPn(todas) {
     const ls = todas.filter(l => l.status === 'APROVADA');
     const s = g => { const h = soma(g, l => l.hospedagem), d = soma(g, l => l.diarias), n = soma(g, l => l.pernoites);
@@ -458,10 +505,13 @@ const nuvem = (() => {
       case '/api/sav': return apiSav(q);
       case '/api/falsa-inadimplencia': return apiFalsa(q);
       case '/api/impactos': return apiImpactos(q);
-      case '/api/agregados': return { ...indicadorAg(await viagens(q)), ...opcoesAg() };
+      case '/api/agregados': return { ...indicadorAgX(q, await linhasDaTela('ag', q, () => viagens(q))), ...opcoesAg() };
       case '/api/agregados/viagens': return apiAgViagens(q);
       case '/api/agregados/cadastro': return { linhas: await cadastroAg(), pode_incluir: EDITA.has(me.perfil), adm: me.perfil === 1, ...opcoesAg() };
-      case '/api/pernoites': return { ...indicadorPn(await hospedagens(q, '')), bases: (await opcoesPn(true)).bases };
+      case '/api/pernoites': {
+        const t = await linhasDaTela('pn', q, async () => ({ ls: await hospedagens(q, ''), bases: (await opcoesPn(true)).bases }));
+        return { ...indicadorPnX(q, t.ls), bases: t.bases };
+      }
       case '/api/pernoites/lista': return apiPnLista(q);
       case '/api/pernoites/voucher': return rpc('pn_voucher_baixar', { p_id: +q.id || 0 });
     }
