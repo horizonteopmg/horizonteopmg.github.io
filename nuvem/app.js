@@ -1289,22 +1289,28 @@ PAG['rd-faturamento'] = { t: 'Faturamento', s: 'Valor do CTE (coluna AG da aba A
    Notas da "Falsa Inadimplência.xlsb". BR e supervisor vêm do folhão e da base Supervisor x BR (dados.py). */
 PAG.falsa = { t: 'Falsa inadimplência', s: 'Notas em aberto, com BR e supervisor', semData: true, async r(el) {
   const d = await api('/api/falsa-inadimplencia?' + qs()), sn = v => v ? 'Sim' : 'Não';
-  const ls = d.linhas.map(l => ({ ...l, sup: l.equipes.join(', ') || 'Sem supervisor', status: l.reason || 'Sem motivo informado',
+  const todas = d.linhas.map(l => ({ ...l, sup: l.equipes.join(', ') || 'Sem supervisor', status: l.reason || 'Sem motivo informado',
     tr: sn(l.transito), nd: sn(l.not_delivered), btr: sn(l.base_transito), bnd: sn(l.base_nd),
     obs: !l.no_folhao ? 'Nota não encontrada no folhão' : !l.equipes.length ? 'BR fora da base de supervisores' : '' }));
+  const FI = { todas: ['Todas as notas', () => true], tr: ['Só no trânsito', l => l.transito], nd: ['Só no Not Delivered', l => l.not_delivered],
+    fora: ['Fora dos dois', l => !l.transito && !l.not_delivered] };
   const val = g => g.reduce((s, l) => s + (l.valor || 0), 0), qt = (g, k) => g.filter(l => l[k]).length;
+  let filtro = 'todas', ls = todas;
   const grupos = k => { const m = new Map(); ls.forEach(l => m.set(l[k], [...(m.get(l[k]) || []), l])); return [...m].map(([n, g]) => ({ n: n || '—', v: g.length, g })).sort((a, b) => b.v - a.v); };
-  const tr = ls.filter(l => l.transito), nd = ls.filter(l => l.not_delivered), ambos = ls.filter(l => l.transito && l.not_delivered).length;
-  const nenhum = ls.filter(l => !l.transito && !l.not_delivered), semSup = ls.filter(l => l.obs);
-  const difTr = ls.filter(l => l.transito !== l.base_transito).length, difNd = ls.filter(l => l.not_delivered !== l.base_nd).length;
+  const tr = todas.filter(FI.tr[1]), nd = todas.filter(FI.nd[1]), ambos = todas.filter(l => l.transito && l.not_delivered).length;
+  const nenhum = todas.filter(FI.fora[1]), semSup = todas.filter(l => l.obs);
+  const difTr = todas.filter(l => l.transito !== l.base_transito).length, difNd = todas.filter(l => l.not_delivered !== l.base_nd).length;
   const detalhe = i => `${num(qt(i.g, 'transito'))} trânsito · ${num(qt(i.g, 'not_delivered'))} ND · ${moeda(val(i.g))}`;
   const chip = (v, c) => `<span class="chip ${v === 'Sim' ? c : ''}">${v}</span>`;
-  const cont = (k, r) => { const n = ls.filter(l => l.obs === r); return n.length ? `${num(n.length)} ${k}` : ''; };
-  el.innerHTML = `<div class="kpis">
-      ${kpi('Notas em falsa inadimplência', num(ls.length), `${moeda(val(ls))} em aberto`, { destaque: true })}
-      ${kpi('No trânsito', num(tr.length), moeda(val(tr)))}
-      ${kpi('No Not Delivered', num(nd.length), moeda(val(nd)) + (ambos ? ` · ${num(ambos)} também no trânsito` : ''))}
-      ${kpi('Fora dos dois', num(nenhum.length), moeda(val(nenhum)))}</div>
+  const cont = (k, r) => { const n = todas.filter(l => l.obs === r); return n.length ? `${num(n.length)} ${k}` : ''; };
+  /* cada card é um filtro: os números dos cards não mudam; gráficos e tabela mostram só o que foi escolhido */
+  const card = (f, t, g, s) => kpi(t, num(g.length), s, { destaque: filtro === f })
+    .replace('<div class="kpi', `<div data-f="${f}" role="button" tabindex="0" aria-pressed="${filtro === f}" title="Mostrar: ${FI[f][0]}" class="kpi`);
+  const desenhar = () => { ls = todas.filter(FI[filtro][1]); el.innerHTML = `<div class="kpis">
+      ${card('todas', 'Notas em falsa inadimplência', todas, `${moeda(val(todas))} em aberto`)}
+      ${card('tr', 'No trânsito', tr, moeda(val(tr)))}
+      ${card('nd', 'No Not Delivered', nd, moeda(val(nd)) + (ambos ? ` · ${num(ambos)} também no trânsito` : ''))}
+      ${card('fora', 'Fora dos dois', nenhum, moeda(val(nenhum)))}</div>
     ${semSup.length ? `<div class="aviso">Sem supervisor: ${[cont('nota(s) não encontrada(s) no folhão', 'Nota não encontrada no folhão'), cont('nota(s) com BR fora da base de supervisores', 'BR fora da base de supervisores')].filter(Boolean).join(' e ')}. Veja a coluna Observação.</div>` : ''}
     ${difTr || difNd ? `<div class="info">Os totais usam as colunas Trânsito e Not Delivered do arquivo. Nas bases atuais do portal a situação é outra para ${num(difTr)} nota(s) no Trânsito e ${num(difNd)} no Not Delivered. Compare nas colunas "Base".</div>` : ''}
     <div class="grade fi">
@@ -1312,12 +1318,18 @@ PAG.falsa = { t: 'Falsa inadimplência', s: 'Notas em aberto, com BR e superviso
       ${painel('Por supervisor', barras(grupos('sup').map(i => ({ ...i, c: i.n === 'Sem supervisor' ? '#8a97a6' : 'var(--s1)' })), { extra: detalhe }), 'c6')}
       ${painel('Por BR (carro)', barras(grupos('br').map(i => ({ ...i, n: i.n === '—' ? 'Sem BR' : i.n })), { cor: 'var(--s3)', extra: i => `${i.n === 'Sem BR' ? '' : esc(i.g[0].sup) + ' · '}${moeda(val(i.g))}` }), 'c6')}
       ${painel('Tempo desde a entrega', barras(grupos('faixa').sort((a, b) => (a.g[0].dias ?? 0) - (b.g[0].dias ?? 0)), { cor: 'var(--s2)', extra: i => moeda(val(i.g)) }), 'c6')}
-      ${painel('Notas', tabela('t-falsa', [
+      ${painel(`Notas <small>${FI[filtro][0].toLowerCase()}</small>`, tabela('t-falsa', [
         { k: 'nota', t: 'Nota' }, { k: 'sup', t: 'Supervisor' }, { k: 'br', t: 'BR', f: v => esc(v || '—') }, { k: 'status', t: 'Status atual (Reason)' },
         { k: 'tr', t: 'Trânsito', f: v => chip(v, 'al') }, { k: 'nd', t: 'Not Delivered', f: v => chip(v, 'ru') },
         { k: 'dias', t: 'Dias', r: 1, f: num }, { k: 'data', t: 'Entrega', f: v => dBR(v) }, { k: 'valor', t: 'Valor em aberto', r: 1, f: moeda },
         { k: 'cidade', t: 'Cidade' }, { k: 'cd', t: 'CD' }, { k: 'btr', t: 'Base Trânsito' }, { k: 'bnd', t: 'Base Not Delivered' }, { k: 'obs', t: 'Observação' }], ls), 'c12')}
     </div><div class="rodape-tab">Arquivo salvo em ${esc(d.meta.arquivo || '—')}${d.meta.posicao ? `, com os dias contados até ${dBR(d.meta.posicao)}` : ''}.</div>`;
+    el.querySelectorAll('.kpi[data-f]').forEach(c => {
+      c.onclick = () => { filtro = filtro === c.dataset.f ? 'todas' : c.dataset.f; desenhar(); el.querySelector(`.kpi[data-f="${c.dataset.f}"]`).focus({ preventScroll: true }); };
+      c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.click(); } };
+    });
+  };
+  desenhar();
 } };
 /* ------------------------------------------------------------------ roteamento */
 async function rota() {
