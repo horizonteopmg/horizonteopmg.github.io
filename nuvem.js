@@ -223,24 +223,41 @@ const nuvem = (() => {
         planta: l.planta, retail: l.retail, zv: l.zv, vol: l.vol, valor: l.valor, dias: l.dias, area: l.area, data: fmtD(l.data), motivo: (imp[l.invoice] || {}).motivo ?? '' })),
       arquivos: P.meta.nf_arquivos || [] };
   }
+  const areasDe = ls => [...new Set(ls.map(l => l.area).filter(Boolean))].sort(cmp);
+  /* uma linha por equipe e, se houver, uma "Sem supervisor" para o total fechar */
+  function porSupervisor(ls, eq, calc) {
+    const sem = ls.filter(l => !(l.equipes || []).length);
+    return [...(eq ? [eq] : equipesLista()).map(e => ({ k: e, ...calc(ls.filter(l => (l.equipes || []).includes(e))) })),
+      ...(sem.length ? [{ k: 'Sem supervisor', ...calc(sem) }] : [])];
+  }
   async function apiTransito(q) {
     const P = await dadosPainel(), eq = escopo(q);
     let ls = filtraEquipe(P.transito, eq);
+    const areas = areasDe(ls);
+    if (q.area) ls = ls.filter(l => l.area === q.area);
     if (q.aging) ls = ls.filter(l => l.aging === q.aging);
-    return { qt_nf: ls.filter(l => l.nf_original).length, valor: soma(ls, l => l.valor),
-      por_aging: contar(ls, l => l.aging), por_supervisor: contar(ls, l => l.supervisor), por_cidade: contar(ls, l => l.cidade).slice(0, 15),
-      agings: P.meta.transito_agings || [], linhas: ls };
+    const fora = l => /FORA DO SLA|ATENCAO|BAIXAR/.test(normalizar(l.aging));      // mesma regra da Visão geral
+    return { qt_nf: ls.filter(l => l.nf_original).length, valor: soma(ls, l => l.valor), volume: soma(ls, l => l.vol),
+      fora_sla: ls.filter(fora).length, sem_data: ls.filter(l => !l.data_entrega).length, sem_supervisor: ls.filter(l => !(l.equipes || []).length).length,
+      por_supervisor: porSupervisor(ls, eq, g => ({ qt: g.length, fora: g.filter(fora).length })).filter(x => x.qt),
+      por_area: contar(ls, l => l.area), por_aging: contar(ls, l => l.aging), por_cidade: contar(ls, l => l.cidade).slice(0, 15),
+      areas, agings: P.meta.transito_agings || [], arquivos: P.meta.transito_arquivos || [],
+      linhas: [...ls].sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1)) };
   }
   async function apiFaltaSobra(q) {
     const P = await dadosPainel(), eq = escopo(q), [de, ate] = periodo(q);
-    const ls = filtraEquipe(P.falta_sobra, eq).filter(l => l.data == null || noPeriodo(l.data, de, ate));
+    let ls = filtraEquipe(P.falta_sobra, eq).filter(l => l.data == null || noPeriodo(l.data, de, ate));
+    const areas = areasDe(ls);
+    if (q.area) ls = ls.filter(l => l.area === q.area);
     const fs = g => ({ falta: soma(g.filter(l => l.tipo === 'FALTA'), l => l.valor), sobra: soma(g.filter(l => l.tipo === 'SOBRA'), l => l.valor) });
     const t = fs(ls);
     return { ...t, diferenca: t.falta - t.sobra,
-      por_supervisor: (eq ? [eq] : equipesLista()).map(e => ({ k: e, ...fs(ls.filter(l => l.equipes.includes(e))) })),
+      qt: ls.length, qt_falta: ls.filter(l => l.tipo === 'FALTA').length, qt_sobra: ls.filter(l => l.tipo === 'SOBRA').length, areas,
+      sem_supervisor: ls.filter(l => !(l.equipes || []).length).length, por_supervisor: porSupervisor(ls, eq, fs),
+      por_area: ordena([...porGrupo(ls, l => l.area)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
       por_carro: ordena([...porGrupo(ls, l => l.carro)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
       por_cidade: ordena([...porGrupo(ls, l => l.cidade)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
-      linhas: ls.map(l => ({ ...l, data: fmtD(l.data) })) };
+      linhas: ls.map(l => ({ ...l, supervisor: (l.equipes || []).join(', '), data: fmtD(l.data) })) };
   }
   async function apiFalsa(q) {
     const d = await rpc('dados_falsa');
@@ -489,6 +506,25 @@ const nuvem = (() => {
     ws.autoFilter = { from: 'A1', to: { row: linhas.length + 1, column: 13 } };
     return [wb, 'Not_Delivered'];
   }
+  /* tabela simples, com o mesmo visual do Excel do Not Delivered. cols: [título, valor(linha), largura, formato] */
+  function planilhaSimples(E, aba, arquivo, cols, linhas) {
+    const wb = new E.Workbook(), ws = wb.addWorksheet(aba);
+    ws.addRow(cols.map(c => c[0])).eachCell(c => { c.font = CAB.font; c.fill = CAB.fill; });
+    for (const l of linhas) { const r = ws.addRow(cols.map(c => c[1](l) ?? null)); cols.forEach((c, i) => { if (c[3]) r.getCell(i + 1).numFmt = c[3]; }); }
+    cols.forEach((c, i) => { ws.getColumn(i + 1).width = c[2]; });
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    ws.autoFilter = { from: 'A1', to: { row: linhas.length + 1, column: cols.length } };
+    return [wb, arquivo];
+  }
+  const dtBR = v => v ? dataExcel(v.split('/').reverse().join('-')) : null, DT = 'dd/mm/yyyy';
+  const planilhaTransito = async (E, q) => planilhaSimples(E, 'Trânsito', 'Transito', [
+    ['Dias em trânsito', l => l.dias, 14], ['Supervisor', l => l.supervisor || 'Sem supervisor', 16], ['Entrega', l => dtBR(l.data_entrega), 12, DT], ['NF original', l => l.nf_original, 16],
+    ['BR', l => l.br, 12], ['Cliente', l => l.recebedor, 38], ['Cidade', l => l.cidade, 26], ['Área', l => l.area, 16], ['Origem', l => l.origem, 14], ['Destino', l => l.destino, 10],
+    ['Aging', l => l.aging, 32], ['Volume', l => l.vol, 10], ['Valor', l => l.valor, 16, REAL], ['Devolutiva BAT', l => l.devolutiva, 34]], (await apiTransito(q)).linhas);
+  const planilhaFaltaSobra = async (E, q) => planilhaSimples(E, 'Falta e Sobra', 'Falta_e_Sobra', [
+    ['Aging', l => /^\d+$/.test(l.aging) ? +l.aging : l.aging, 10], ['Supervisor', l => l.supervisor || 'Sem supervisor', 16], ['Data PC', l => dtBR(l.data), 12, DT], ['BR', l => l.carro, 14],
+    ['Cidade', l => l.cidade, 22], ['Área', l => l.area, 16], ['Tipo', l => l.tipo, 10], ['Valor', l => l.valor, 16, REAL], ['Classificação', l => l.classificacao, 16],
+    ['Desvio', l => l.desvio, 34], ['Status', l => l.status, 14], ['Coordenador/GTV', l => l.coordenador, 22]], (await apiFaltaSobra(q)).linhas);
   async function planilhaAgregados(E, q) {
     const ls = await viagens(q), wb = new E.Workbook(), ws = wb.addWorksheet('Viagens Spots');
     const cab = ['Mês', 'Qzn', 'Dia', 'Placa', 'Cod', 'Proprietario', 'Motorista', 'Diaria Spot', 'Km Rodado', 'Km Extra', 'Frete Spot',
@@ -547,7 +583,7 @@ const nuvem = (() => {
     await eu();
     const u = new URL(caminho, location.origin), q = Object.fromEntries(u.searchParams);
     const gera = { '/api/impactos/exportar': planilhaImpactos, '/api/agregados/exportar': planilhaAgregados, '/api/pernoites/exportar': planilhaPernoites,
-      '/api/not-delivered/exportar': planilhaNotDelivered }[u.pathname];
+      '/api/not-delivered/exportar': planilhaNotDelivered, '/api/transito/exportar': planilhaTransito, '/api/falta-sobra/exportar': planilhaFaltaSobra }[u.pathname];
     if (!gera) throw falha(404, 'não encontrado');
     const [wb, nome] = await gera(await exceljs(), q);
     const blob = new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
