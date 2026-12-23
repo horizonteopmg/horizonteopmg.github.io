@@ -104,7 +104,7 @@ function itensMenu() {
       ['home', 'Visão geral', 'home'], ['otif', 'OTIF Geral', 'alvo'], ['otif-td', 'OTIF por TD / Área', 'mapa'],
       ['supervisor', me.ve_tudo ? 'OTIF por Supervisor' : 'OTIF da minha equipe', 'pessoa'],
       ['not-delivered', 'Not Delivered', 'caixa'], ['transito', 'Trânsito', 'caminhao'],
-      ['falta-sobra', 'Falta e Sobra', 'balanca'], ['sav', "SAV's", 'fone'], ['agregados', 'Agregados', 'van'], ['pernoites', 'Pernoites', 'cama']]],
+      ['falta-sobra', 'Falta e Sobra', 'balanca'], ['sav', "SAV's", 'fone'], ['falsa', 'Falsa inadimplência', 'moeda'], ['agregados', 'Agregados', 'van'], ['pernoites', 'Pernoites', 'cama']]],
     ['Lançamentos', [['impactos', 'Motivos / Impactos', 'lapis'],
       ['viagem-agregado', 'Viagem de agregado', 'van'], ['hospedagem', 'Solicitação de hospedagem', 'cama']]],
   ];
@@ -1283,6 +1283,41 @@ PAG['rd-faturamento'] = { t: 'Faturamento', s: 'Valor do CTE (coluna AG da aba A
         { k: 'var', t: 'Variação', r: 1, f: v => `<span class="${v < 0 ? 'rd-neg' : 'rd-pos'}">${rdPct(v)}</span>` }, { k: 'viagens', t: 'Viagens', r: 1, f: num },
         { k: 'medio', t: 'Valor médio por viagem', r: 1, f: moeda }], ms.map(m => ({ ...m, var: varM(m), medio: m.viagens ? m.valor / m.viagens : null })).reverse(), { busca: false }), 'c12')}
     </div><div class="rodape-tab">* mês em andamento. Planilha lida em ${esc(d.atualizado || '—')}.</div>`;
+} };
+
+/* ------------------------------------------------------------------ falsa inadimplência (nuvem)
+   Notas da "Falsa Inadimplência.xlsb". BR e supervisor vêm do folhão e da base Supervisor x BR (dados.py). */
+PAG.falsa = { t: 'Falsa inadimplência', s: 'Notas em aberto, com BR e supervisor', semData: true, async r(el) {
+  const d = await api('/api/falsa-inadimplencia?' + qs()), sn = v => v ? 'Sim' : 'Não';
+  const ls = d.linhas.map(l => ({ ...l, sup: l.equipes.join(', ') || 'Sem supervisor', status: l.reason || 'Sem motivo informado',
+    tr: sn(l.transito), nd: sn(l.not_delivered), btr: sn(l.base_transito), bnd: sn(l.base_nd),
+    obs: !l.no_folhao ? 'Nota não encontrada no folhão' : !l.equipes.length ? 'BR fora da base de supervisores' : '' }));
+  const val = g => g.reduce((s, l) => s + (l.valor || 0), 0), qt = (g, k) => g.filter(l => l[k]).length;
+  const grupos = k => { const m = new Map(); ls.forEach(l => m.set(l[k], [...(m.get(l[k]) || []), l])); return [...m].map(([n, g]) => ({ n: n || '—', v: g.length, g })).sort((a, b) => b.v - a.v); };
+  const tr = ls.filter(l => l.transito), nd = ls.filter(l => l.not_delivered), ambos = ls.filter(l => l.transito && l.not_delivered).length;
+  const nenhum = ls.filter(l => !l.transito && !l.not_delivered), semSup = ls.filter(l => l.obs);
+  const difTr = ls.filter(l => l.transito !== l.base_transito).length, difNd = ls.filter(l => l.not_delivered !== l.base_nd).length;
+  const detalhe = i => `${num(qt(i.g, 'transito'))} trânsito · ${num(qt(i.g, 'not_delivered'))} ND · ${moeda(val(i.g))}`;
+  const chip = (v, c) => `<span class="chip ${v === 'Sim' ? c : ''}">${v}</span>`;
+  const cont = (k, r) => { const n = ls.filter(l => l.obs === r); return n.length ? `${num(n.length)} ${k}` : ''; };
+  el.innerHTML = `<div class="kpis">
+      ${kpi('Notas em falsa inadimplência', num(ls.length), `${moeda(val(ls))} em aberto`, { destaque: true })}
+      ${kpi('No trânsito', num(tr.length), moeda(val(tr)))}
+      ${kpi('No Not Delivered', num(nd.length), moeda(val(nd)) + (ambos ? ` · ${num(ambos)} também no trânsito` : ''))}
+      ${kpi('Fora dos dois', num(nenhum.length), moeda(val(nenhum)))}</div>
+    ${semSup.length ? `<div class="aviso">Sem supervisor: ${[cont('nota(s) não encontrada(s) no folhão', 'Nota não encontrada no folhão'), cont('nota(s) com BR fora da base de supervisores', 'BR fora da base de supervisores')].filter(Boolean).join(' e ')}. Veja a coluna Observação.</div>` : ''}
+    ${difTr || difNd ? `<div class="info">Os totais usam as colunas Trânsito e Not Delivered do arquivo. Nas bases atuais do portal a situação é outra para ${num(difTr)} nota(s) no Trânsito e ${num(difNd)} no Not Delivered. Compare nas colunas "Base".</div>` : ''}
+    <div class="grade fi">
+      ${painel('Status atual <small>coluna Reason</small>', barras(grupos('status'), { extra: detalhe }), 'c6')}
+      ${painel('Por supervisor', barras(grupos('sup').map(i => ({ ...i, c: i.n === 'Sem supervisor' ? '#8a97a6' : 'var(--s1)' })), { extra: detalhe }), 'c6')}
+      ${painel('Por BR (carro)', barras(grupos('br').map(i => ({ ...i, n: i.n === '—' ? 'Sem BR' : i.n })), { cor: 'var(--s3)', extra: i => `${i.n === 'Sem BR' ? '' : esc(i.g[0].sup) + ' · '}${moeda(val(i.g))}` }), 'c6')}
+      ${painel('Tempo desde a entrega', barras(grupos('faixa').sort((a, b) => (a.g[0].dias ?? 0) - (b.g[0].dias ?? 0)), { cor: 'var(--s2)', extra: i => moeda(val(i.g)) }), 'c6')}
+      ${painel('Notas', tabela('t-falsa', [
+        { k: 'nota', t: 'Nota' }, { k: 'sup', t: 'Supervisor' }, { k: 'br', t: 'BR', f: v => esc(v || '—') }, { k: 'status', t: 'Status atual (Reason)' },
+        { k: 'tr', t: 'Trânsito', f: v => chip(v, 'al') }, { k: 'nd', t: 'Not Delivered', f: v => chip(v, 'ru') },
+        { k: 'dias', t: 'Dias', r: 1, f: num }, { k: 'data', t: 'Entrega', f: v => dBR(v) }, { k: 'valor', t: 'Valor em aberto', r: 1, f: moeda },
+        { k: 'cidade', t: 'Cidade' }, { k: 'cd', t: 'CD' }, { k: 'btr', t: 'Base Trânsito' }, { k: 'bnd', t: 'Base Not Delivered' }, { k: 'obs', t: 'Observação' }], ls), 'c12')}
+    </div><div class="rodape-tab">Arquivo salvo em ${esc(d.meta.arquivo || '—')}${d.meta.posicao ? `, com os dias contados até ${dBR(d.meta.posicao)}` : ''}.</div>`;
 } };
 /* ------------------------------------------------------------------ roteamento */
 async function rota() {
