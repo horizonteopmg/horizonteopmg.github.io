@@ -242,6 +242,10 @@ const nuvem = (() => {
       por_cidade: ordena([...porGrupo(ls, l => l.cidade)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
       linhas: ls.map(l => ({ ...l, data: fmtD(l.data) })) };
   }
+  async function apiFalsa(q) {
+    const d = await rpc('dados_falsa');
+    return { meta: d.meta || {}, linhas: filtraEquipe(d.linhas, escopo(q)) };
+  }
   async function apiSav(q) {
     const P = await dadosPainel(), ls = filtraEquipe(P.sav, escopo(q));
     const st = s => ls.filter(l => normalizar(l.status) === s).length;
@@ -435,6 +439,7 @@ const nuvem = (() => {
       case '/api/transito': return apiTransito(q);
       case '/api/falta-sobra': return apiFaltaSobra(q);
       case '/api/sav': return apiSav(q);
+      case '/api/falsa-inadimplencia': return apiFalsa(q);
       case '/api/impactos': return apiImpactos(q);
       case '/api/agregados': return { ...indicadorAg(await viagens(q)), ...opcoesAg() };
       case '/api/agregados/viagens': return apiAgViagens(q);
