@@ -459,6 +459,9 @@ const nuvem = (() => {
       if (rota === '/api/preferencias') { await rpc('salvar_datas', { p_pagina: String(corpo.pagina || ''), p_datas: corpo.datas || {} }); return { ok: true }; }
       if (rota.startsWith('/api/agregados/')) return postAg(rota.split('/').pop(), corpo);
       if (rota.startsWith('/api/pernoites/')) return postPn(rota.split('/').pop(), corpo);
+      if (rota === '/api/rd/extra/lancar') return rpc('rd_extra_lancar', { p_data: corpo.data || null, p_trecho: String(corpo.trecho || '') });   // quem pode é decidido no banco
+      if (rota === '/api/rd/extra/cancelar') return rpc('rd_extra_cancelar', { p_id: +corpo.id || 0 });
+      if (rota === '/api/rd/extra/decidir') return rpc('rd_extra_decidir', { p_id: +corpo.id || 0, p_acao: String(corpo.acao || ''), p_motivo: corpo.motivo || null });
       if (me.perfil !== 1) throw falha(403, 'Acesso restrito ao administrador.');
       if (rota === '/api/admin/usuario') {
         await rpc('admin_usuario', { p_matricula: String(corpo.matricula), p_perfil: parseInt(corpo.perfil, 10) || 0,
@@ -480,6 +483,7 @@ const nuvem = (() => {
       case '/api/rd/escala': return rpc('rd_escala', { p_seg: q.seg || null });
       case '/api/rd/rv': return rpc('rd_rv', { p_ref: q.ref || null });
       case '/api/rd/pernoites': return rpc('rd_pernoites', { p_de: q.de, p_ate: q.ate, p_matricula: q.matricula || null });
+      case '/api/rd/extra': return rpc('rd_extra_tela');
       case '/api/rd/ferias': return rpc('rd_ferias_ver');
       case '/api/rd/faturamento': return rpc('rd_faturamento_ver');
     }
@@ -584,7 +588,7 @@ const nuvem = (() => {
       const cod = /^\d+$/.test(String(l.cod ?? '')) ? +l.cod : l.cod;
       return [MESES[+l.dia.slice(5, 7) - 1], dia <= 15 ? '1ª' : '2ª', dataExcel(l.dia), l.placa, cod, l.proprietario, l.motorista, l.diaria,
         l.km_rodado, l.km_extra, l.frete, l.rem, l.localidade, l.custo, l.obs, null,
-        { formula: `IFERROR(IF($I${r}="","",IF($I${r}=385,33,IF($I${r}=350,34,"Frete Nao Cadastrado"))),"Frete Nao Cadastrado")` },
+        { formula: `IFERROR(IF($I${r}="","",IF($I${r}=385,33,IF(OR($I${r}=350,$I${r}=500),34,"Frete Nao Cadastrado"))),"Frete Nao Cadastrado")` },
         { formula: `IF($D${r}<>"", COUNTIFS($E$7:$E${r}, $E${r}) & "ª_" & TEXT($D${r}, "DD/MM/AAAA") & "_" & $E${r}, "")` },
         { formula: `IF($C${r}<>"",1000,"")` },
         { formula: `IF($D${r}<>"", COUNTIFS($E$7:$E${r}, $E${r})&"ª Viagem "&$C${r}&" QZN_"&" "&$B${r}&"_"&$E${r},"")` }, null, null];
