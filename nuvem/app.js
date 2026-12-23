@@ -23,7 +23,8 @@ async function api(caminho, opts = {}) {   /* nuvem: nuvem.js responde no lugar 
     throw e;
   }
 }
-const qs = extra => new URLSearchParams({ de: estado.de, ate: estado.ate, equipe: estado.equipe, ...(extra || {}) }).toString();
+const xfQ = () => Object.keys(estado.xf || {}).length ? { x: JSON.stringify(estado.xf) } : {};
+const qs = extra => new URLSearchParams({ de: estado.de, ate: estado.ate, equipe: estado.equipe, ...xfQ(), ...(extra || {}) }).toString();
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2600); }
 
 /* ------------------------------------------------------------------ login */
@@ -308,7 +309,7 @@ PAG.otif = { t: 'OTIF Geral', s: 'OTIF Logística — base Folhão', async r(el)
       { k: 'br', t: 'BR' }, { k: 'equipe', t: 'Supervisor' }, { k: 'otif', t: 'OTIF', r: 1, f: v => `<span class="chip" style="background:${corOtif(v)}22;color:${v >= 0.5 && v < 0.975 ? '#8a6400' : corOtif(v)}">${pct(v)}</span>` },
       { k: 'qt_geral', t: 'NFs', r: 1, f: num },
       { k: 'qt_devolvida', t: 'Devolvidas', r: 1, f: num }, { k: 'qt_reprogramada', t: 'Reprogramadas', r: 1, f: num },
-      { k: 'pct_reprogramado', t: '% Reprog.', r: 1, f: v => pct(v) }], d.por_br), 'c12')}
+      { k: 'pct_reprogramado', t: '% Reprog.', r: 1, f: v => pct(v) }], d.por_br.filter(b => !estado.xf.br || xfTem('br', b.br))), 'c12')}
   </div>`;
 } };
 
@@ -515,7 +516,7 @@ function datasQuinzena(mes, q) {
 const hoje = iso(new Date());
 const ag = { mes: hoje.slice(0, 7), q: +hoje.slice(8) <= 15 ? '1' : '2', localidade: '', custo: '', dia: hoje };
 Object.assign(ag, datasQuinzena(ag.mes, ag.q));
-const qsAg = () => new URLSearchParams({ de: ag.de, ate: ag.ate, equipe: estado.equipe, localidade: ag.localidade, custo: ag.custo }).toString();
+const qsAg = () => new URLSearchParams({ de: ag.de, ate: ag.ate, equipe: estado.equipe, localidade: ag.localidade, custo: ag.custo, ...xfQ() }).toString();
 const opcoes = (lista, sel, vazio) => (vazio != null ? `<option value="">${vazio}</option>` : '') + lista.map(x => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
 
 const filtroAg = d => `<div class="filtros" id="f-ag" style="margin-bottom:14px">
@@ -726,7 +727,7 @@ PAG['agregados-cadastro'] = { t: 'Cadastro de agregados', s: 'Placas, proprietá
 /* ------------------------------------------------------------------ pernoites */
 const pn = { mes: hoje.slice(0, 7), base: '', status: '', rasc: null };
 Object.assign(pn, datasQuinzena(pn.mes, 'm'));
-const qsPn = extra => new URLSearchParams({ de: pn.de, ate: pn.ate, equipe: estado.equipe, base: pn.base, ...(extra || {}) }).toString();
+const qsPn = extra => new URLSearchParams({ de: pn.de, ate: pn.ate, equipe: estado.equipe, base: pn.base, ...xfQ(), ...(extra || {}) }).toString();
 const ST_PN = { SOLICITADA: ['Aguardando aprovação', 'al'], APROVADA: ['Aprovada', 'ok'], RECUSADA: ['Recusada', 'ru'] };
 const filtroPn = (d, comStatus) => `<div class="filtros" id="f-pn" style="margin-bottom:14px">
   <label>Mês <input type="month" data-f="mes" value="${pn.mes}"></label>
@@ -755,7 +756,7 @@ PAG.pernoites = { t: 'Pernoites', s: 'Hospedagens aprovadas', semData: true, asy
       ${kpi('Funcionários', num(d.funcionarios))}
       ${kpi('Cidades', num(d.cidades_qt))}
       ${kpi('Custo por funcionário', moeda(d.funcionarios ? d.total / d.funcionarios : null))}
-      ${kpi('Maior cidade', d.por_cidade[0] ? esc(d.por_cidade[0].k.split('/')[0]) : '—', d.por_cidade[0] ? moeda0(d.por_cidade[0].total) : '')}
+      ${(c => kpi('Maior cidade', c ? esc(c.k.split('/')[0]) : '—', c ? moeda0(c.total) : ''))(d.por_cidade.find(c => !estado.xf.cidade || xfTem('cidade', c.k)))}
       ${kpi('Aguardando aprovação', num(d.pendentes))}
     </div><div class="grade">
       ${painel('Hospedagem × diárias por mês', barrasDuplas(d.por_mes, H, D, moeda0), 'c6')}
@@ -883,6 +884,104 @@ function guardarDatas() {
   const datas = estado.datas[nome] = pega(f[0], f[1]);
   api('/api/preferencias', { method: 'POST', body: JSON.stringify({ pagina: nome, datas }) }).catch(e => { if (e.message !== 'sessão') toast('A data não foi salva: ' + e.message); });
 }
+
+/* ------------------------------------------------------------------ gráficos que se filtram entre si, como no Power BI (nuvem)
+   Clique: filtra a página pelo item (de novo, limpa). Ctrl + clique: soma ao que já está escolhido.
+   O gráfico clicado continua inteiro, com o item em destaque; os demais, os cards e a tabela mostram só a seleção.
+   A conta é feita em nuvem.js (cruzar) ou na própria página; aqui ficam a seleção e o clique.
+   XF_PAG: página -> { início do título do painel: campo }. */
+const XF_NOMES = { supervisor: 'Supervisor', br: 'BR', area: 'Área', mes: 'Mês', motivo: 'Motivo', aging: 'Aging', cidade: 'Cidade', carro: 'BR', classificacao: 'Classificação',
+  tipo: 'Tipo', quinzena: 'Quinzena', custo: 'Centro de custo', dia: 'Dia', agregado: 'Agregado', localidade: 'Localidade', veiculo: 'Veículo', hotel: 'Hotel',
+  funcionario: 'Funcionário', base: 'Base', status: 'Status', faixa: 'Tempo', situacao: 'Situação', ano: 'Ano', motorista: 'Motorista' };
+const XF_PAG = {
+  home: { 'Tendência do OTIF': 'mes' },
+  otif: { 'OTIF por supervisor': 'supervisor', 'OTIF acumulado do ano': 'mes', 'OTIF por BR': 'br' },
+  'otif-td': { 'OTIF por área': 'area', 'OTIF por supervisor': 'supervisor', 'Motivos das NFs': 'motivo' },
+  supervisor: { 'OTIF por BR': 'br', 'OTIF mês a mês': 'mes' },
+  'not-delivered': { 'Por supervisor': 'supervisor', 'Por área': 'area' },
+  transito: { 'Por supervisor': 'supervisor', 'Por área': 'area', 'Por aging': 'aging', 'Por cidade': 'cidade' },
+  'falta-sobra': { 'Por supervisor': 'supervisor', 'Por área': 'area', 'Por carro': 'carro', 'Por cidade': 'cidade' },
+  sav: { 'Por classificação': 'classificacao', 'Por supervisor': 'supervisor', 'Por tipo': 'tipo' },
+  falsa: { 'Status atual': 'status', 'Por supervisor': 'supervisor', 'Por BR': 'br', 'Tempo desde': 'faixa' },
+  agregados: { 'Frete × Rem BAT por quinzena': 'quinzena', 'Frete × Rem BAT por centro': 'custo', 'Viagens por dia': 'dia', 'Frete por agregado': 'agregado',
+    'Km extra por agregado': 'agregado', 'Frete por localidade': 'localidade', 'Fiorino': 'veiculo' },
+  pernoites: { 'Hospedagem × diárias': 'mes', 'Custo por supervisor': 'supervisor', 'Pernoites por dia': 'dia', 'Custo por cidade': 'cidade', 'Hospedagem por hotel': 'hotel',
+    'Custo por funcionário': 'funcionario', 'Custo por base': 'base' },
+  'rd-extras': { 'Por motorista': 'motorista' },
+  'rd-pernoites': { 'Por motorista': 'motorista' },
+  'rd-faturamento': { 'Faturamento mês a mês': 'mes', 'Viagens por mês': 'mes', 'Faturamento por ano': 'ano', 'Média de viagens': 'ano', 'Variação sobre': 'mes' },
+};
+estado.xf = {};
+let xfTela = '', xfFila = Promise.resolve();
+const xfTem = (dim, v) => (estado.xf[dim] || []).includes(v);
+/* linha passa na seleção? campos: { campo: linha => valor ou [valores] }; "exceto" é o campo do gráfico que está sendo montado */
+const xfPassa = (campos, exceto) => l => Object.entries(estado.xf).every(([d, vs]) => d === exceto || !campos[d] || [].concat(campos[d](l)).some(v => vs.includes(v)));
+
+function xfEntrar(nome, arg) {            // outra página (ou outro supervisor) começa sem seleção
+  const tela = nome === 'supervisor' ? `${nome}/${arg || ''}` : nome;
+  if (tela !== xfTela) { xfTela = tela; estado.xf = {}; }
+}
+function xfEscolher(dim, v, soma) {
+  const atual = estado.xf, so = Object.keys(atual).length === 1 && atual[dim]?.length === 1 && atual[dim][0] === v;
+  if (!soma) estado.xf = so ? {} : { [dim]: [v] };
+  else {
+    const vs = xfTem(dim, v) ? atual[dim].filter(x => x !== v) : [...(atual[dim] || []), v];
+    estado.xf = { ...atual, [dim]: vs };
+    if (!vs.length) delete estado.xf[dim];
+  }
+  xfRedesenhar();
+}
+/* refaz a página no lugar, sem "Carregando" e sem perder a rolagem */
+function xfRedesenhar() {
+  const nome = estado.pagina;
+  xfFila = xfFila.then(async () => {
+    const el = $('#conteudo');
+    if (estado.pagina !== nome || !el) return;
+    const arg = location.hash.slice(1).split('/')[1], y = window.scrollY, foco = document.activeElement?.dataset?.x, focoDim = document.activeElement?.dataset?.dim;
+    const lados = [...el.querySelectorAll('.colunas')].map(c => c.scrollLeft);
+    try { await PAG[nome].r(el, arg ? decodeURIComponent(arg) : ''); } catch (e) { if (e.message !== 'sessão') toast(e.message); return; }
+    if (estado.pagina !== nome) return;
+    xfPreparar(el, nome);
+    el.querySelectorAll('.colunas').forEach((c, i) => { c.scrollLeft = lados[i] || 0; });
+    if (foco) [...el.querySelectorAll('.xf')].find(i => i.dataset.x === foco && i.dataset.dim === focoDim)?.focus({ preventScroll: true });
+    window.scrollTo(0, y);
+  });
+}
+function xfMarcar(i, dim, v) {
+  const sel = xfTem(dim, v);
+  i.classList.add('xf'); i.classList.toggle('xf-sel', sel);
+  i.dataset.dim = dim; i.dataset.x = v;
+  i.setAttribute('role', 'button'); i.setAttribute('tabindex', '0'); i.setAttribute('aria-pressed', sel);
+}
+function xfPreparar(el, nome) {
+  const mapa = XF_PAG[nome]; if (!mapa) return;
+  el.querySelectorAll('.painel').forEach(p => {
+    const t = p.querySelector('h3')?.textContent || '', dim = mapa[Object.keys(mapa).find(k => t.startsWith(k))];
+    if (!dim) return;
+    p.classList.toggle('xf-ativo', !!estado.xf[dim]);
+    p.querySelectorAll('.barras .l, .colunas .col, .rd-var .l').forEach(i => xfMarcar(i, dim, i.querySelector('.n, .cn').textContent.trim().replace(/\*$/, '')));
+    p.querySelectorAll('.linha circle').forEach(c => {
+      const v = c.querySelector('title').textContent.split(': ')[0], alvo = c.cloneNode(true);     // alvo invisível maior: o ponto é pequeno para clicar
+      c.classList.toggle('xf-ponto', xfTem(dim, v));
+      alvo.setAttribute('r', 16); alvo.setAttribute('class', 'xf-alvo'); xfMarcar(alvo, dim, v);
+      c.after(alvo);
+    });
+  });
+  const chips = Object.entries(estado.xf).flatMap(([d, vs]) => vs.map(v => `<button class="chip xf-chip" data-dim="${esc(d)}" data-x="${esc(v)}" title="Tirar este filtro">${esc(XF_NOMES[d] || d)}: <b>${esc(v)}</b> ✕</button>`));
+  const b = document.createElement('div');
+  b.className = 'xf-barra';
+  b.innerHTML = chips.length ? `${chips.join('')}<button class="btn sec" id="xf-limpar">Limpar filtros</button>` : '<span>Clique em um gráfico para filtrar a página.<span class="xf-ctrl"> Ctrl + clique soma filtros.</span></span>';
+  el.prepend(b);
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#xf-limpar')) { estado.xf = {}; xfRedesenhar(); return; }
+  const c = e.target.closest('.xf-chip'); if (c) { xfEscolher(c.dataset.dim, c.dataset.x, true); return; }
+  const i = e.target.closest('.xf'); if (i) xfEscolher(i.dataset.dim, i.dataset.x, e.ctrlKey || e.metaKey);
+});
+document.addEventListener('keydown', e => {
+  const i = (e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.xf');
+  if (i) { e.preventDefault(); xfEscolher(i.dataset.dim, i.dataset.x, e.ctrlKey || e.metaKey); }
+});
 
 /* ------------------------------------------------------------------ avisos no WhatsApp (nuvem)
    O WhatsApp não permite envio automático em grupo: o botão abre a mensagem pronta e a pessoa escolhe o grupo.
@@ -1189,7 +1288,8 @@ PAG['rd-rv'] = { t: 'RV', s: 'Remuneração variável do período (21 a 20)', se
 /* ---------------------------------------------------------------- extras (ADM): por motorista */
 PAG['rd-extras'] = { t: 'Extras', s: 'Trechos extras: fora da soma da RV', semData: true, async r(el) {
   const d = await api('/api/rd/rv?' + new URLSearchParams({ ref: RD.ref }));
-  const ap = d.extras.filter(x => x.status === 'APROVADA'), pend = d.extras.filter(x => x.status === 'PENDENTE');
+  const extras = d.extras.filter(xfPassa({ motorista: x => x.motorista }));
+  const ap = extras.filter(x => x.status === 'APROVADA'), pend = extras.filter(x => x.status === 'PENDENTE');
   const por = d.por_motorista.filter(m => m.qt_extras).sort((a, b) => b.extras - a.extras);
   el.innerHTML = rdBarra(rdPeriodoSel()) + `<div class="kpis">
       ${kpi('Total de extras', moeda(ap.reduce((s, x) => s + x.valor, 0)), `${num(ap.length)} trecho(s) aprovado(s)`, { destaque: true })}
@@ -1197,7 +1297,7 @@ PAG['rd-extras'] = { t: 'Extras', s: 'Trechos extras: fora da soma da RV', semDa
     <div class="grade">${painel('Por motorista', barras(por.map(m => ({ n: m.nome, v: m.extras, q: m.qt_extras })), { fmt: moeda, cor: 'var(--ouro)', extra: i => `${num(i.q)} trecho(s)` }), 'c5')}
     ${painel('Todos os trechos extras', tabela('rd-t-ext2', [{ k: 'data', t: 'Data', f: rdBR }, { k: 'trecho', t: 'Trecho' }, { k: 'motorista', t: 'Motorista' },
       { k: 'status', t: 'Situação', f: v => v === 'PENDENTE' ? '<span class="chip al">pendente</span>' : '<span class="chip ok">aprovada</span>' },
-      { k: 'valor', t: 'Valor', r: 1, f: moeda }], d.extras, { limite: 500 }), 'c12')}</div>`;
+      { k: 'valor', t: 'Valor', r: 1, f: moeda }], extras, { limite: 500 }), 'c12')}</div>`;
   $('#rd-ref').onchange = e => { RD.ref = e.target.value; rota(); };
 } };
 
@@ -1206,17 +1306,18 @@ PAG['rd-pernoites'] = { t: 'Pernoites', s: 'Diária de R$ 90,00 por pernoite', s
   const p0 = rdPeriodos(1)[0];
   if (!RD.de) { RD.de = p0.de; RD.ate = p0.ate; }
   const d = await api('/api/rd/pernoites?' + new URLSearchParams({ de: RD.de, ate: RD.ate, matricula: RD.mot })), adm = d.papel === 'adm';
+  const linhas = d.linhas.filter(xfPassa({ motorista: l => l.motorista })), qtd = estado.xf.motorista ? linhas.reduce((s, l) => s + l.qtd, 0) : d.qtd;
   const porMot = !adm ? '' : painel('Por motorista', barras(Object.values(d.linhas.reduce((a, l) => {
       (a[l.motorista] ||= { n: l.motorista, v: 0 }).v += l.qtd; return a; }, {})).sort((a, b) => b.v - a.v),
     { fmt: v => `${num(v)} · ${moeda(v * d.diaria)}` }), 'c5');
   el.innerHTML = rdBarra(`<label>De <input type="date" id="rd-de" value="${RD.de}"></label><label>Até <input type="date" id="rd-ate" value="${RD.ate}"></label>
       ${adm ? `<label>Motorista <select id="rd-mot"><option value="">Todos</option>${d.motoristas.map(m => `<option value="${esc(m.matricula)}" ${m.matricula === RD.mot ? 'selected' : ''}>${esc(m.nome)}</option>`).join('')}</select></label>` : ''}
       <button class="btn sec mini" id="rd-per">Período da RV atual</button>`)
-    + `<div class="kpis">${kpi(adm ? 'Pernoites' : 'Seus pernoites', num(d.qtd), `${rdBRano(d.de)} a ${rdBRano(d.ate)}`, { destaque: true })}
-      ${kpi(adm ? 'Total das diárias' : 'Total a receber', moeda(d.total), `${num(d.qtd)} × ${moeda(d.diaria)}`)}</div>
+    + `<div class="kpis">${kpi(adm ? 'Pernoites' : 'Seus pernoites', num(qtd), `${rdBRano(d.de)} a ${rdBRano(d.ate)}`, { destaque: true })}
+      ${kpi(adm ? 'Total das diárias' : 'Total a receber', moeda(estado.xf.motorista ? qtd * d.diaria : d.total), `${num(qtd)} × ${moeda(d.diaria)}`)}</div>
     <div class="grade">${porMot}${painel('Pernoites', tabela('rd-t-pn', [{ k: 'data', t: 'Data', f: rdBRano }, ...(adm ? [{ k: 'motorista', t: 'Motorista' }] : []),
       { k: 'cidade', t: 'Cidade' }, { k: 'trecho', t: 'Trecho' }, { k: 'qtd', t: 'Pernoites', r: 1, f: num }, { k: 'valor', t: 'Diária', r: 1, f: moeda }],
-      d.linhas, { busca: adm, limite: 1000 }), adm ? 'c7' : 'c12')}</div>`;
+      linhas, { busca: adm, limite: 1000 }), adm ? 'c7' : 'c12')}</div>`;
   $('#rd-de').onchange = $('#rd-ate').onchange = () => { RD.de = $('#rd-de').value; RD.ate = $('#rd-ate').value; if (RD.de && RD.ate) rota(); };
   if ($('#rd-mot')) $('#rd-mot').onchange = e => { RD.mot = e.target.value; rota(); };
   $('#rd-per').onclick = () => { RD.de = p0.de; RD.ate = p0.ate; rota(); };
@@ -1250,31 +1351,34 @@ function rdVariacao(itens) {
 }
 PAG['rd-faturamento'] = { t: 'Faturamento', s: 'Valor do CTE (coluna AG da aba Acompanhamento): viagens já realizadas', semData: true, async r(el) {
   const d = await api('/api/rd/faturamento'), atual = d.hoje.slice(0, 7);
-  const ms = d.meses.map((m, i, a) => ({ ...m, parcial: m.mes === atual, ant: a[i - 1] }));
+  const todos = d.meses.map((m, i, a) => ({ ...m, parcial: m.mes === atual, ant: a[i - 1] }));      // "ant" é sempre o mês anterior de verdade, com ou sem filtro
+  const campos = { mes: m => rdMesNome(m.mes), ano: m => m.mes.slice(0, 4) }, ms = todos.filter(xfPassa(campos)), graf = todos.filter(xfPassa(campos, 'mes'));
+  if (!ms.length && todos.length) { el.innerHTML = '<div class="aviso">Nenhuma viagem na seleção. Limpe os filtros acima.</div>'; return; }
   if (!ms.length) { el.innerHTML = '<div class="aviso">Ainda não há viagens na planilha.</div>'; return; }
   const total = ms.reduce((s, m) => s + m.valor, 0), viagens = ms.reduce((s, m) => s + m.viagens, 0);
-  const anos = Object.values(ms.reduce((a, m) => {
+  const anosG = Object.values(todos.filter(xfPassa(campos, 'ano')).reduce((a, m) => {
     const y = m.mes.slice(0, 4), o = (a[y] ||= { ano: y, valor: 0, viagens: 0, meses: 0, vc: 0, nc: 0, mc: 0 });
     o.valor += m.valor; o.viagens += m.viagens; o.meses++;
     if (!m.parcial) { o.vc += m.valor; o.nc += m.viagens; o.mc++; }      // média só com meses fechados
     return a; }, {})).map(o => ({ ...o, media: o.mc ? o.vc / o.mc : null, media_viagens: o.mc ? o.nc / o.mc : null }));
-  anos.forEach((o, i) => { const a = anos[i - 1]; o.var_media = a && a.media && o.media != null ? o.media / a.media - 1 : null;
+  anosG.forEach((o, i) => { const a = anosG[i - 1]; o.var_media = a && a.media && o.media != null ? o.media / a.media - 1 : null;
     o.var_viagens = a && a.media_viagens && o.media_viagens != null ? o.media_viagens / a.media_viagens - 1 : null; });
+  const anos = anosG.filter(o => !estado.xf.ano || xfTem('ano', o.ano)), sel = estado.xf.mes || estado.xf.ano;
   const ultimo = ms[ms.length - 1], ano = anos[anos.length - 1];
   const varM = m => m.ant && m.ant.valor ? m.valor / m.ant.valor - 1 : null;
   const azul = () => 'var(--azul)', ouro = () => 'var(--ouro)';
   el.innerHTML = `<div class="kpis">
-      ${kpi('Faturado desde o início', moeda(total), `${num(viagens)} viagens · desde ${rdBRano(d.primeira)}`, { destaque: true })}
+      ${kpi(sel ? 'Faturado na seleção' : 'Faturado desde o início', moeda(total), `${num(viagens)} viagens${sel ? '' : ` · desde ${rdBRano(d.primeira)}`}`, { destaque: true })}
       ${kpi(`Faturado em ${ano.ano}`, moeda(ano.valor), `${num(ano.viagens)} viagens em ${ano.meses} mês(es)`)}
       ${kpi(`${rdMesNome(ultimo.mes)}${ultimo.parcial ? ' (até hoje)' : ''}`, moeda(ultimo.valor), `${num(ultimo.viagens)} viagens · ${rdPct(varM(ultimo))} sobre ${ultimo.ant ? rdMesNome(ultimo.ant.mes) : '—'}`)}
       ${kpi(`Média mensal ${ano.ano}`, moeda(ano.media), `${num1(ano.media_viagens)} viagens/mês · ${ano.mc} mês(es) fechado(s)`)}</div>
     ${ultimo.parcial ? `<div class="info">${rdMesNome(ultimo.mes)} ainda está em andamento (viagens até ${rdBRano(d.ultima)}). Ele aparece nos gráficos, mas fica fora das médias. Há ${num(d.programadas.viagens)} viagem(ns) programada(s) até ${rdBRano(d.programadas.ate)} (${moeda(d.programadas.valor)}) que só contam depois do dia da viagem.</div>` : ''}
     <div class="grade">
-      ${painel('Faturamento mês a mês', colunas(ms.map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: m.valor })), { fmt: v => `${nf0.format(v / 1e3)} mil`, corFn: azul }) + '<div class="rodape-tab">Valores em milhares de reais (R$ mil).</div>', 'c12')}
-      ${painel('Viagens por mês', colunas(ms.map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: m.viagens })), { fmt: num, corFn: ouro }), 'c12')}
-      ${painel('Faturamento por ano', barras(anos.map(o => ({ n: o.ano, v: o.valor, o })), { fmt: moeda, cor: 'var(--azul)', extra: i => `${i.o.meses} mês(es) · ${num(i.o.viagens)} viagens` }), 'c6')}
-      ${painel('Média de viagens por mês, por ano <small>meses fechados</small>', barras(anos.map(o => ({ n: o.ano, v: o.media_viagens, o })), { fmt: num1, cor: 'var(--ouro)', extra: i => `${num(i.o.nc)} viagens ÷ ${i.o.mc} mês(es)` }), 'c6')}
-      ${painel('Variação sobre o mês anterior', rdVariacao(ms.slice(1).map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: varM(m), s: `${rdMil(m.ant.valor)} → ${rdMil(m.valor)}` }))), 'c12')}
+      ${painel('Faturamento mês a mês', colunas(graf.map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: m.valor })), { fmt: v => `${nf0.format(v / 1e3)} mil`, corFn: azul }) + '<div class="rodape-tab">Valores em milhares de reais (R$ mil).</div>', 'c12')}
+      ${painel('Viagens por mês', colunas(graf.map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: m.viagens })), { fmt: num, corFn: ouro }), 'c12')}
+      ${painel('Faturamento por ano', barras(anosG.map(o => ({ n: o.ano, v: o.valor, o })), { fmt: moeda, cor: 'var(--azul)', extra: i => `${i.o.meses} mês(es) · ${num(i.o.viagens)} viagens` }), 'c6')}
+      ${painel('Média de viagens por mês, por ano <small>meses fechados</small>', barras(anosG.map(o => ({ n: o.ano, v: o.media_viagens, o })), { fmt: num1, cor: 'var(--ouro)', extra: i => `${num(i.o.nc)} viagens ÷ ${i.o.mc} mês(es)` }), 'c6')}
+      ${painel('Variação sobre o mês anterior', rdVariacao(graf.filter(m => m.ant).map(m => ({ n: rdMesNome(m.mes) + (m.parcial ? '*' : ''), v: varM(m), s: `${rdMil(m.ant.valor)} → ${rdMil(m.valor)}` }))), 'c12')}
       ${painel('Ano a ano', tabela('rd-t-ano', [{ k: 'ano', t: 'Ano' }, { k: 'meses', t: 'Meses', r: 1 }, { k: 'valor', t: 'Faturado', r: 1, f: moeda },
         { k: 'viagens', t: 'Viagens', r: 1, f: num }, { k: 'media', t: 'Média mensal', r: 1, f: moeda }, { k: 'var_media', t: 'Variação da média', r: 1, f: v => rdPct(v) },
         { k: 'media_viagens', t: 'Viagens/mês', r: 1, f: num1 }, { k: 'var_viagens', t: 'Variação viagens/mês', r: 1, f: v => rdPct(v) }], anos, { busca: false })
@@ -1292,44 +1396,41 @@ PAG.falsa = { t: 'Falsa inadimplência', s: 'Notas em aberto, com BR e superviso
   const todas = d.linhas.map(l => ({ ...l, sup: l.equipes.join(', ') || 'Sem supervisor', status: l.reason || 'Sem motivo informado',
     tr: sn(l.transito), nd: sn(l.not_delivered), btr: sn(l.base_transito), bnd: sn(l.base_nd),
     obs: !l.no_folhao ? 'Nota não encontrada no folhão' : !l.equipes.length ? 'BR fora da base de supervisores' : '' }));
-  const FI = { todas: ['Todas as notas', () => true], tr: ['Só no trânsito', l => l.transito], nd: ['Só no Not Delivered', l => l.not_delivered],
-    fora: ['Fora dos dois', l => !l.transito && !l.not_delivered] };
+  const campos = { status: l => l.status, supervisor: l => l.sup, br: l => l.br || 'Sem BR', faixa: l => l.faixa || '—',
+    situacao: l => l.transito || l.not_delivered ? [...(l.transito ? ['No trânsito'] : []), ...(l.not_delivered ? ['No Not Delivered'] : [])] : ['Fora dos dois'] };
+  const filtradas = exceto => todas.filter(xfPassa(campos, exceto)), ls = filtradas(), dosCards = filtradas('situacao');
   const val = g => g.reduce((s, l) => s + (l.valor || 0), 0), qt = (g, k) => g.filter(l => l[k]).length;
-  let filtro = 'todas', ls = todas;
-  const grupos = k => { const m = new Map(); ls.forEach(l => m.set(l[k], [...(m.get(l[k]) || []), l])); return [...m].map(([n, g]) => ({ n: n || '—', v: g.length, g })).sort((a, b) => b.v - a.v); };
-  const tr = todas.filter(FI.tr[1]), nd = todas.filter(FI.nd[1]), ambos = todas.filter(l => l.transito && l.not_delivered).length;
-  const nenhum = todas.filter(FI.fora[1]), semSup = todas.filter(l => l.obs);
+  const grupos = k => { const m = new Map(); filtradas(k).forEach(l => { const v = campos[k](l); m.set(v, [...(m.get(v) || []), l]); }); return [...m].map(([n, g]) => ({ n, v: g.length, g })).sort((a, b) => b.v - a.v); };
+  const tr = dosCards.filter(l => l.transito), nd = dosCards.filter(l => l.not_delivered), ambos = dosCards.filter(l => l.transito && l.not_delivered).length;
+  const nenhum = dosCards.filter(l => !l.transito && !l.not_delivered), semSup = todas.filter(l => l.obs);
   const difTr = todas.filter(l => l.transito !== l.base_transito).length, difNd = todas.filter(l => l.not_delivered !== l.base_nd).length;
   const detalhe = i => `${num(qt(i.g, 'transito'))} trânsito · ${num(qt(i.g, 'not_delivered'))} ND · ${moeda(val(i.g))}`;
   const chip = (v, c) => `<span class="chip ${v === 'Sim' ? c : ''}">${v}</span>`;
   const cont = (k, r) => { const n = todas.filter(l => l.obs === r); return n.length ? `${num(n.length)} ${k}` : ''; };
-  /* cada card é um filtro: os números dos cards não mudam; gráficos e tabela mostram só o que foi escolhido */
-  const card = (f, t, g, s) => kpi(t, num(g.length), s, { destaque: filtro === f })
-    .replace('<div class="kpi', `<div data-f="${f}" role="button" tabindex="0" aria-pressed="${filtro === f}" title="Mostrar: ${FI[f][0]}" class="kpi`);
-  const desenhar = () => { ls = todas.filter(FI[filtro][1]); el.innerHTML = `<div class="kpis">
-      ${card('todas', 'Notas em falsa inadimplência', todas, `${moeda(val(todas))} em aberto`)}
-      ${card('tr', 'No trânsito', tr, moeda(val(tr)))}
-      ${card('nd', 'No Not Delivered', nd, moeda(val(nd)) + (ambos ? ` · ${num(ambos)} também no trânsito` : ''))}
-      ${card('fora', 'Fora dos dois', nenhum, moeda(val(nenhum)))}</div>
+  /* cada card é um filtro, junto com os gráficos (cruzado.js); o primeiro mostra todas */
+  const card = (v, t, g, s) => { const lig = v ? xfTem('situacao', v) : !estado.xf.situacao;
+    return kpi(t, num(g.length), s, { destaque: lig }).replace('<div class="kpi', `<div data-f="${v}" ${v ? `data-dim="situacao" data-x="${v}"` : ''} role="button" tabindex="0" aria-pressed="${lig}" title="Mostrar: ${v || 'todas'}" class="${v ? 'xf ' : ''}kpi`); };
+  el.innerHTML = `<div class="kpis">
+      ${card('', 'Notas em falsa inadimplência', dosCards, `${moeda(val(dosCards))} em aberto`)}
+      ${card('No trânsito', 'No trânsito', tr, moeda(val(tr)))}
+      ${card('No Not Delivered', 'No Not Delivered', nd, moeda(val(nd)) + (ambos ? ` · ${num(ambos)} também no trânsito` : ''))}
+      ${card('Fora dos dois', 'Fora dos dois', nenhum, moeda(val(nenhum)))}</div>
     ${semSup.length ? `<div class="aviso">Sem supervisor: ${[cont('nota(s) não encontrada(s) no folhão', 'Nota não encontrada no folhão'), cont('nota(s) com BR fora da base de supervisores', 'BR fora da base de supervisores')].filter(Boolean).join(' e ')}. Veja a coluna Observação.</div>` : ''}
     ${difTr || difNd ? `<div class="info">Os totais usam as colunas Trânsito e Not Delivered do arquivo. Nas bases atuais do portal a situação é outra para ${num(difTr)} nota(s) no Trânsito e ${num(difNd)} no Not Delivered. Compare nas colunas "Base".</div>` : ''}
     <div class="grade fi">
       ${painel('Status atual <small>coluna Reason</small>', barras(grupos('status'), { extra: detalhe }), 'c6')}
-      ${painel('Por supervisor', barras(grupos('sup').map(i => ({ ...i, c: i.n === 'Sem supervisor' ? '#8a97a6' : 'var(--s1)' })), { extra: detalhe }), 'c6')}
-      ${painel('Por BR (carro)', barras(grupos('br').map(i => ({ ...i, n: i.n === '—' ? 'Sem BR' : i.n })), { cor: 'var(--s3)', extra: i => `${i.n === 'Sem BR' ? '' : esc(i.g[0].sup) + ' · '}${moeda(val(i.g))}` }), 'c6')}
+      ${painel('Por supervisor', barras(grupos('supervisor').map(i => ({ ...i, c: i.n === 'Sem supervisor' ? '#8a97a6' : 'var(--s1)' })), { extra: detalhe }), 'c6')}
+      ${painel('Por BR (carro)', barras(grupos('br'), { cor: 'var(--s3)', extra: i => `${i.n === 'Sem BR' ? '' : esc(i.g[0].sup) + ' · '}${moeda(val(i.g))}` }), 'c6')}
       ${painel('Tempo desde a entrega', barras(grupos('faixa').sort((a, b) => (a.g[0].dias ?? 0) - (b.g[0].dias ?? 0)), { cor: 'var(--s2)', extra: i => moeda(val(i.g)) }), 'c6')}
-      ${painel(`Notas <small>${FI[filtro][0].toLowerCase()}</small>`, tabela('t-falsa', [
+      ${painel('Notas', tabela('t-falsa', [
         { k: 'nota', t: 'Nota' }, { k: 'sup', t: 'Supervisor' }, { k: 'br', t: 'BR', f: v => esc(v || '—') }, { k: 'status', t: 'Status atual (Reason)' },
         { k: 'tr', t: 'Trânsito', f: v => chip(v, 'al') }, { k: 'nd', t: 'Not Delivered', f: v => chip(v, 'ru') },
         { k: 'dias', t: 'Dias', r: 1, f: num }, { k: 'data', t: 'Entrega', f: v => dBR(v) }, { k: 'valor', t: 'Valor em aberto', r: 1, f: moeda },
         { k: 'cidade', t: 'Cidade' }, { k: 'cd', t: 'CD' }, { k: 'btr', t: 'Base Trânsito' }, { k: 'bnd', t: 'Base Not Delivered' }, { k: 'obs', t: 'Observação' }], ls), 'c12')}
     </div><div class="rodape-tab">Arquivo salvo em ${esc(d.meta.arquivo || '—')}${d.meta.posicao ? `, com os dias contados até ${dBR(d.meta.posicao)}` : ''}.</div>`;
-    el.querySelectorAll('.kpi[data-f]').forEach(c => {
-      c.onclick = () => { filtro = filtro === c.dataset.f ? 'todas' : c.dataset.f; desenhar(); el.querySelector(`.kpi[data-f="${c.dataset.f}"]`).focus({ preventScroll: true }); };
-      c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.click(); } };
-    });
-  };
-  desenhar();
+  const tudo = el.querySelector('.kpi[data-f=""]');
+  tudo.onclick = () => { const { situacao, ...resto } = estado.xf; estado.xf = resto; xfRedesenhar(); };
+  tudo.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tudo.click(); } };
 } };
 
 /* ------------------------------------------------------------------ Trânsito e Falta e Sobra no padrão do Not Delivered (nuvem)
@@ -1396,7 +1497,8 @@ async function rota() {
   const el = $('#conteudo');
   const novo = el.cloneNode(false); el.replaceWith(novo);   // remove listeners da página anterior
   novo.innerHTML = '<div class="carregando">Carregando dados…</div>';
-  try { await p.r(novo, arg ? decodeURIComponent(arg) : ''); }
+  xfEntrar(nome, arg);
+  try { await p.r(novo, arg ? decodeURIComponent(arg) : ''); xfPreparar(novo, nome); }
   catch (e) { if (e.message !== 'sessão') novo.innerHTML = `<div class="aviso">${esc(e.message)}</div>`; }
 }
 
