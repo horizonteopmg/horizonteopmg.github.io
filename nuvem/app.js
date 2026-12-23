@@ -98,7 +98,7 @@ const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 
 function itensMenu() {
   const me = estado.me;
-  if (me.perfil === 6) return [['Minha área', [['rd-escala', 'Minha escala', 'calendario'], ['rd-rv', 'Minha RV', 'moeda'],
+  if (me.perfil === 6) return [['Minha área', [['rd-escala', 'Minha escala', 'calendario'], ['rd-extra', 'Lançar viagem extra', 'caminhao'], ['rd-rv', 'Minha RV', 'moeda'],
     ['rd-pernoites', 'Meus pernoites', 'cama'], ['rd-ferias', 'Minhas férias', 'sol']]]];
   const g = [
     ['Indicadores', [
@@ -110,7 +110,7 @@ function itensMenu() {
       ['viagem-agregado', 'Viagem de agregado', 'van'], ['hospedagem', 'Solicitação de hospedagem', 'cama']]],
   ];
   if (me.perfil === 1) g.push(['Redespacho · Indicadores', [['rd-faturamento', 'Faturamento', 'moeda'], ['rd-escala', 'Escala', 'calendario'], ['rd-rv', 'RV dos motoristas', 'moeda'],
-    ['rd-extras', 'Extras', 'moeda'], ['rd-pernoites', 'Diárias de pernoite', 'cama'], ['rd-ferias', 'Férias', 'sol']]]);
+    ['rd-extras', rdRotuloExtras(), 'moeda'], ['rd-pernoites', 'Diárias de pernoite', 'cama'], ['rd-ferias', 'Férias', 'sol']]]);
   if (me.perfil === 1) g.push(['Administração', [['usuarios', 'Usuários e perfis', 'grupo'], ['fontes', 'Fontes de dados', 'banco']]]);
   return g;
 }
@@ -1222,9 +1222,15 @@ Object.assign(ic, {
 function rdRota(r) {
   const me = estado.me, rd = /^rd-/.test(r || '');
   if (me.perfil === 6) return PAG[r] && rd && !['rd-extras', 'rd-faturamento'].includes(r) ? r : 'rd-escala';
+  if (r === 'rd-extra' && me.perfil === 1) return 'rd-extras';
   if (rd) return PAG[r] && me.perfil === 1 ? r : 'home';
   return PAG[r] && !(['usuarios', 'fontes'].includes(r) && me.perfil !== 1) ? r : 'home';
 }
+/* menu do ADM: quantas extras esperam aprovação */
+const rdRotuloExtras = () => `Extras${estado.me.rd_pendentes ? ` (${estado.me.rd_pendentes})` : ''}`;
+const rdPost = (acao, c) => api('/api/rd/extra/' + acao, { method: 'POST', body: JSON.stringify(c) });
+const rdSit = (v, l) => v === 'PENDENTE' ? '<span class="chip al">pendente de aprovação</span>' : v === 'APROVADA' ? '<span class="chip ok">aprovada</span>'
+  : `<span class="chip ru">recusada</span>${l.motivo ? `<br><small>${esc(l.motivo)}</small>` : ''}`;
 const rdTipo = v => v.tipo === 'Extra' ? `<span class="chip al">Extra${v.status === 'PENDENTE' ? ' · pendente de aprovação' : ''}</span>` : '';
 
 /* ---------------------------------------------------------------- escala da semana */
@@ -1285,19 +1291,67 @@ PAG['rd-rv'] = { t: 'RV', s: 'Remuneração variável do período (21 a 20)', se
   $('#rd-ref').onchange = e => { RD.ref = e.target.value; rota(); };
 } };
 
+/* ---------------------------------------------------------------- viagem extra lançada pelo motorista (15_redespacho_extras.sql) */
+PAG['rd-extra'] = { t: 'Lançar viagem extra', s: 'Data e trecho; o valor vem do Cadastro TMS', semData: true, async r(el) {
+  const d = await api('/api/rd/extra'), valor = Object.fromEntries(d.trechos.map(t => [t.trecho, t.valor]));
+  const pend = d.linhas.filter(l => l.status === 'PENDENTE');
+  el.innerHTML = `<form class="painel" id="rd-f" autocomplete="off" style="margin-bottom:14px"><h3>Nova viagem extra</h3><div class="form-ag">
+      <label class="campo l2">Data da viagem<input type="date" name="data" required min="${d.de}" max="${d.hoje}" value="${d.hoje}"></label>
+      <label class="campo l2">Trecho<select name="trecho" required><option value="">Escolha o trecho</option>${d.trechos.map(t => `<option value="${esc(t.trecho)}">${esc(t.trecho)}</option>`).join('')}</select></label>
+      <label class="campo l2">Valor<input name="valor" readonly tabindex="-1" placeholder="Automático"></label></div>
+      <button class="btn">Lançar extra</button>
+      <div class="rodape-tab">Período atual: ${rdBRano(d.de)} a ${rdBRano(d.ate)}. O prazo para lançar viagens deste período é o dia ${rdBRano(d.ate)}. A extra só entra na sua RV depois de aprovada.</div></form>
+    ${pend.length ? `<div class="aviso">${num(pend.length)} extra(s) pendente(s) de aprovação, no total de ${moeda(pend.reduce((s, x) => s + x.valor, 0))}.</div>` : ''}
+    <div class="grade">${painel('Extras que você lançou', d.linhas.length ? tabela('rd-t-meu', [{ k: 'data', t: 'Data', f: rdBRano }, { k: 'trecho', t: 'Trecho' }, { k: 'valor', t: 'Valor', r: 1, f: moeda },
+      { k: 'status', t: 'Situação', f: rdSit }, { k: 'id', t: '', f: (v, l) => l.status === 'PENDENTE' ? `<button class="btn sec mini" data-rdcan="${v}">Cancelar</button>` : '' }], d.linhas, { busca: false }) : '<div class="vazio">Nenhuma extra lançada pelo portal.</div>', 'c12')}</div>`;
+  const f = $('#rd-f');
+  f.trecho.onchange = () => { f.valor.value = f.trecho.value ? moeda(valor[f.trecho.value]) : ''; };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const b = f.querySelector('button'); b.disabled = true;
+    try { const r = await rdPost('lancar', { data: f.data.value, trecho: f.trecho.value }); toast(`Extra lançada: ${moeda(r.valor)}, pendente de aprovação`); rota(); }
+    catch (x) { b.disabled = false; toast(x.message); }
+  };
+  el.onclick = async e => {
+    const b = e.target.closest('[data-rdcan]'); if (!b || !confirm('Cancelar esta viagem extra?')) return;
+    try { await rdPost('cancelar', { id: b.dataset.rdcan }); toast('Extra cancelada'); } catch (x) { toast(x.message); }
+    rota();
+  };
+} };
+
 /* ---------------------------------------------------------------- extras (ADM): por motorista */
 PAG['rd-extras'] = { t: 'Extras', s: 'Trechos extras: fora da soma da RV', semData: true, async r(el) {
-  const d = await api('/api/rd/rv?' + new URLSearchParams({ ref: RD.ref }));
+  const [d, x] = await Promise.all([api('/api/rd/rv?' + new URLSearchParams({ ref: RD.ref })), api('/api/rd/extra')]);
+  const espera = x.linhas.filter(l => l.status === 'PENDENTE'), decididas = x.linhas.filter(l => l.status !== 'PENDENTE');
+  estado.me.rd_pendentes = espera.length;
+  const ml = document.querySelector('.menu a[href="#rd-extras"]'), tx = ml && [...ml.childNodes].reverse().find(n => n.textContent.trim().startsWith('Extras'));
+  if (tx) tx.textContent = rdRotuloExtras();
   const extras = d.extras.filter(xfPassa({ motorista: x => x.motorista }));
   const ap = extras.filter(x => x.status === 'APROVADA'), pend = extras.filter(x => x.status === 'PENDENTE');
   const por = d.por_motorista.filter(m => m.qt_extras).sort((a, b) => b.extras - a.extras);
-  el.innerHTML = rdBarra(rdPeriodoSel()) + `<div class="kpis">
+  const aprovar = !espera.length ? '' : painel(`Esperando aprovação <small>${num(espera.length)} extra(s) lançada(s) pelos motoristas, de todos os períodos</small>`, tabela('rd-t-pend', [
+    { k: 'data', t: 'Data', f: rdBRano }, { k: 'motorista', t: 'Motorista' }, { k: 'trecho', t: 'Trecho' }, { k: 'valor', t: 'Valor', r: 1, f: moeda }, { k: 'lancado_em', t: 'Lançada em' },
+    { k: 'id', t: '', f: v => `<button class="btn mini" data-rdac="aprovar" data-id="${v}">Aprovar</button> <button class="btn sec mini" data-rdac="recusar" data-id="${v}">Recusar</button>` }], espera, { busca: false }), 'c12');
+  const historico = !decididas.length ? '' : painel('Decisões <small>extras lançadas pelos motoristas no portal</small>', tabela('rd-t-dec', [
+    { k: 'data', t: 'Data', f: rdBRano }, { k: 'motorista', t: 'Motorista' }, { k: 'trecho', t: 'Trecho' }, { k: 'valor', t: 'Valor', r: 1, f: moeda }, { k: 'status', t: 'Situação', f: rdSit },
+    { k: 'decidido_por', t: 'Decidida por' }, { k: 'decidido_em', t: 'Em' }, { k: 'id', t: '', f: v => `<button class="btn sec mini" data-rdac="reabrir" data-id="${v}">Desfazer</button>` }], decididas, { limite: 300 }), 'c12');
+  el.onclick = async e => {
+    const b = e.target.closest('[data-rdac]'); if (!b) return;
+    const acao = b.dataset.rdac, l = x.linhas.find(i => i.id === +b.dataset.id); let motivo = null;
+    if (acao === 'recusar') { motivo = prompt(`Motivo da recusa (${l.motorista}, ${rdBR(l.data)}):`); if (motivo === null) return; }
+    if (acao === 'reabrir' && !confirm(`Voltar para pendente a extra de ${l.motorista} em ${rdBRano(l.data)}?`)) return;
+    b.disabled = true;
+    try { await rdPost('decidir', { id: l.id, acao, motivo }); toast({ aprovar: 'Extra aprovada', recusar: 'Extra recusada', reabrir: 'Extra voltou para pendente' }[acao]); }
+    catch (er) { toast(er.message); b.disabled = false; if (acao === 'recusar') return; }
+    rota();
+  };
+  el.innerHTML = (aprovar ? `<div class="grade" style="margin-bottom:14px">${aprovar}</div>` : '') + rdBarra(rdPeriodoSel()) + `<div class="kpis">
       ${kpi('Total de extras', moeda(ap.reduce((s, x) => s + x.valor, 0)), `${num(ap.length)} trecho(s) aprovado(s)`, { destaque: true })}
       ${kpi('Pendentes de aprovação', num(pend.length), moeda(pend.reduce((s, x) => s + x.valor, 0)))}</div>
     <div class="grade">${painel('Por motorista', barras(por.map(m => ({ n: m.nome, v: m.extras, q: m.qt_extras })), { fmt: moeda, cor: 'var(--ouro)', extra: i => `${num(i.q)} trecho(s)` }), 'c5')}
     ${painel('Todos os trechos extras', tabela('rd-t-ext2', [{ k: 'data', t: 'Data', f: rdBR }, { k: 'trecho', t: 'Trecho' }, { k: 'motorista', t: 'Motorista' },
       { k: 'status', t: 'Situação', f: v => v === 'PENDENTE' ? '<span class="chip al">pendente</span>' : '<span class="chip ok">aprovada</span>' },
-      { k: 'valor', t: 'Valor', r: 1, f: moeda }], extras, { limite: 500 }), 'c12')}</div>`;
+      { k: 'valor', t: 'Valor', r: 1, f: moeda }], extras, { limite: 500 }), 'c12')}${historico}</div>`;
   $('#rd-ref').onchange = e => { RD.ref = e.target.value; rota(); };
 } };
 
