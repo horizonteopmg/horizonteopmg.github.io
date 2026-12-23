@@ -219,6 +219,7 @@ a.zap-btn:hover { background: #0f5a37; }
 .rd-var .pos i { background: var(--ok); border-radius: 0 3px 3px 0; } .rd-var i { display: block; height: 100%; }
 .rd-var .x { text-align: right; font-weight: 600; } .rd-var .x small { display: block; font-weight: 400; color: var(--sub); font-size: 11px; }
 .rd-var .x.ru, .rd-neg { color: var(--ruim); } .rd-var .x.ok, .rd-pos { color: var(--ok); }
+.kpi[data-f] { cursor: pointer; } .kpi[data-f]:not(.destaque):hover { border-color: var(--azul); } .kpi[data-f]:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
 /* falsa inadimplência: coluna do texto com largura fixa, para as barras serem comparáveis */
 .fi .barras .l { grid-template-columns: 130px minmax(0, 1fr) 200px; }
 @media (max-width: 760px) { .fi .barras .l { grid-template-columns: 90px minmax(0, 1fr) 130px; } .fi .barras .x small { white-space: normal; } }
