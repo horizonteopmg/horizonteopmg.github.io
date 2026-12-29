@@ -109,7 +109,7 @@ function itensMenu() {
     ['Lançamentos', [['impactos', 'Motivos / Impactos', 'lapis'],
       ['viagem-agregado', 'Viagem de agregado', 'van'], ['hospedagem', 'Solicitação de hospedagem', 'cama']]],
   ];
-  if (me.perfil === 1) g.push(['Redespacho · Indicadores', [['rd-faturamento', 'Faturamento', 'moeda'], ['rd-escala', 'Escala', 'calendario'], ['rd-rv', 'RV dos motoristas', 'moeda'],
+  if (me.perfil === 1) g.push(['Redespacho · Indicadores', [['rd-faturamento', 'Faturamento', 'moeda'], ['rd-lancar', 'Lançar viagem', 'caminhao'], ['rd-escala', 'Escala', 'calendario'], ['rd-rv', 'RV dos motoristas', 'moeda'],
     ['rd-extras', rdRotuloExtras(), 'moeda'], ['rd-pernoites', 'Diárias de pernoite', 'cama'], ['rd-ferias', 'Férias', 'sol']]]);
   if (me.perfil === 1) g.push(['Administração', [['usuarios', 'Usuários e perfis', 'grupo'], ['fontes', 'Fontes de dados', 'banco']]]);
   return g;
@@ -1221,7 +1221,7 @@ Object.assign(ic, {
 /* qual página abre: o motorista só a área dele; o redespacho do ADM só para o ADM */
 function rdRota(r) {
   const me = estado.me, rd = /^rd-/.test(r || '');
-  if (me.perfil === 6) return PAG[r] && rd && !['rd-extras', 'rd-faturamento'].includes(r) ? r : 'rd-escala';
+  if (me.perfil === 6) return PAG[r] && rd && !['rd-extras', 'rd-faturamento', 'rd-lancar'].includes(r) ? r : 'rd-escala';
   if (r === 'rd-extra' && me.perfil === 1) return 'rd-extras';
   if (rd) return PAG[r] && me.perfil === 1 ? r : 'home';
   return PAG[r] && !(['usuarios', 'fontes'].includes(r) && me.perfil !== 1) ? r : 'home';
@@ -1317,6 +1317,61 @@ PAG['rd-extra'] = { t: 'Lançar viagem extra', s: 'Data e trecho; o valor vem do
     try { await rdPost('cancelar', { id: b.dataset.rdcan }); toast('Extra cancelada'); } catch (x) { toast(x.message); }
     rota();
   };
+} };
+
+/* ---------------------------------------------------------------- lançamento de viagens pelo ADM (16_redespacho_lancamentos.sql) */
+PAG['rd-lancar'] = { t: 'Lançar viagem', s: 'Viagens normais e extras; o valor vem do Cadastro TMS', semData: true, async r(el) {
+  const L = (RD.lanc ||= { de: '', ate: '', data: '', tipo: 'Normal' });
+  const d = await api('/api/rd/viagem?' + new URLSearchParams({ de: L.de, ate: L.ate })), info = Object.fromEntries(d.trechos.map(t => [t.trecho, t]));
+  const op = (v, t) => `<option value="${esc(v)}">${esc(t || v)}</option>`, espera = d.linhas.filter(l => l.origem === 'site' && l.status === 'APROVADA' && !l.na_planilha).length;
+  el.innerHTML = `<form class="painel" id="rd-f" autocomplete="off" style="margin-bottom:14px"><h3 id="rd-ft">Nova viagem</h3><div class="form-ag">
+      <label class="campo l2">Data da viagem<input type="date" name="data" required min="2025-09-08" max="${rdSoma(d.hoje, 60)}" value="${L.data || d.hoje}"></label>
+      <label class="campo l2">Motorista<select name="matricula" required><option value="">Escolha o motorista</option>${d.motoristas.map(m => op(m.matricula, m.nome)).join('')}</select></label>
+      <label class="campo l2">Trecho<select name="trecho" required><option value="">Escolha o trecho</option>${d.trechos.map(t => op(t.trecho)).join('')}</select></label>
+      <label class="campo l2">Tipo<select name="tipo">${op('Normal')}${op('Extra')}</select></label>
+      <label class="campo l2">Valor<input name="valor" readonly tabindex="-1" placeholder="Automático"></label></div>
+      <button class="btn">Lançar viagem</button> <button type="button" class="btn sec" id="rd-desiste" hidden>Cancelar edição</button>
+      <div class="rodape-tab">Normal entra na soma da RV; Extra fica fora da soma e vai direto para o motorista. O PC grava na planilha Redespacho Contagem (aba Acompanhamento RV) em alguns minutos, se ela não estiver aberta.</div></form>
+    ${rdBarra(`<label>De <input type="date" id="rd-de" value="${d.de}"></label><label>Até <input type="date" id="rd-ate" value="${d.ate}"></label>`)}
+    ${espera ? `<div class="info">${num(espera)} viagem(ns) esperando o PC gravar na planilha.</div>` : ''}
+    <div class="grade">${painel('Viagens do período', tabela('rd-t-lan', [{ k: 'data', t: 'Data', f: rdBRano }, { k: 'motorista', t: 'Motorista' }, { k: 'trecho', t: 'Trecho' },
+      { k: 'tipo', t: 'Tipo', f: (v, l) => v === 'Extra' ? rdTipo(l) : 'Normal' }, { k: 'valor', t: 'Valor', r: 1, f: moeda },
+      { k: 'na_planilha', t: 'Planilha', f: (v, l) => l.origem !== 'site' ? '<small>Lovable</small>' : l.status !== 'APROVADA' ? '—' : v ? '<span class="chip ok">gravada</span>' : '<span class="chip al">aguardando</span>' },
+      { k: 'id', t: '', f: (v, l) => l.editavel ? `<button class="btn sec mini" data-rded="${v}">Editar</button> <button class="btn sec mini" data-rdex="${v}">Excluir</button>` : '' }], d.linhas, { limite: 1000 }), 'c12')}</div>`;
+  const f = $('#rd-f'); let edita = null;
+  f.tipo.value = L.tipo;
+  const mostra = () => { f.valor.value = edita && edita.trecho === f.trecho.value ? moeda(edita.valor) : info[f.trecho.value] ? moeda(info[f.trecho.value].valor) : ''; };
+  f.trecho.onchange = mostra;
+  $('#rd-desiste').onclick = () => rota();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const b = f.querySelector('button'), c = { id: edita ? edita.id : null, data: f.data.value, matricula: f.matricula.value, trecho: f.trecho.value, tipo: f.tipo.value };
+    b.disabled = true;
+    try {
+      let r = await api('/api/rd/viagem/salvar', { method: 'POST', body: JSON.stringify(c) });
+      if (r.repetida) {
+        if (!confirm(`Já existe esta mesma viagem (${c.tipo}) de ${f.matricula.selectedOptions[0].textContent} em ${rdBRano(c.data)}. Lançar mais uma?`)) { b.disabled = false; return; }
+        r = await api('/api/rd/viagem/salvar', { method: 'POST', body: JSON.stringify({ ...c, repetir: true }) });
+      }
+      if (!edita) { L.data = c.data; L.tipo = c.tipo; }
+      toast(`${edita ? 'Viagem corrigida' : 'Viagem lançada'}: ${moeda(r.valor)}`); rota();
+    } catch (x) { b.disabled = false; toast(x.message); }
+  };
+  el.onclick = async e => {
+    const ed = e.target.closest('[data-rded]'), ex = e.target.closest('[data-rdex]'); if (!ed && !ex) return;
+    const l = d.linhas.find(i => i.id === +(ed ? ed.dataset.rded : ex.dataset.rdex));
+    if (ed) {
+      edita = l;
+      if (!info[l.trecho]) f.trecho.insertAdjacentHTML('beforeend', op(l.trecho));      // trecho antigo, fora do Cadastro TMS de hoje
+      f.data.value = l.data; f.matricula.value = l.matricula; f.trecho.value = l.trecho; f.tipo.value = l.tipo; mostra();
+      $('#rd-ft').textContent = 'Corrigir viagem'; f.querySelector('button').textContent = 'Salvar correção'; $('#rd-desiste').hidden = false;
+      f.scrollIntoView({ behavior: 'smooth', block: 'center' }); return;
+    }
+    if (!confirm(`Excluir a viagem de ${l.motorista} em ${rdBRano(l.data)} (${l.trecho})? Ela também sai da planilha.`)) return;
+    try { await api('/api/rd/viagem/excluir', { method: 'POST', body: JSON.stringify({ id: l.id }) }); toast('Viagem excluída'); } catch (x) { toast(x.message); }
+    rota();
+  };
+  $('#rd-de').onchange = $('#rd-ate').onchange = () => { L.de = $('#rd-de').value; L.ate = $('#rd-ate').value; if (L.de && L.ate) rota(); };
 } };
 
 /* ---------------------------------------------------------------- extras (ADM): por motorista */
