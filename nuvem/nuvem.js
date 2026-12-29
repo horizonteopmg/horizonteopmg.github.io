@@ -460,6 +460,8 @@ const nuvem = (() => {
       if (rota.startsWith('/api/agregados/')) return postAg(rota.split('/').pop(), corpo);
       if (rota.startsWith('/api/pernoites/')) return postPn(rota.split('/').pop(), corpo);
       if (rota === '/api/rd/extra/lancar') return rpc('rd_extra_lancar', { p_data: corpo.data || null, p_trecho: String(corpo.trecho || '') });   // quem pode é decidido no banco
+      if (rota === '/api/rd/viagem/salvar') return rpc('rd_viagem_salvar', { c: corpo });
+      if (rota === '/api/rd/viagem/excluir') return rpc('rd_viagem_excluir', { p_id: +corpo.id || 0 });
       if (rota === '/api/rd/extra/cancelar') return rpc('rd_extra_cancelar', { p_id: +corpo.id || 0 });
       if (rota === '/api/rd/extra/decidir') return rpc('rd_extra_decidir', { p_id: +corpo.id || 0, p_acao: String(corpo.acao || ''), p_motivo: corpo.motivo || null });
       if (me.perfil !== 1) throw falha(403, 'Acesso restrito ao administrador.');
@@ -484,6 +486,7 @@ const nuvem = (() => {
       case '/api/rd/rv': return rpc('rd_rv', { p_ref: q.ref || null });
       case '/api/rd/pernoites': return rpc('rd_pernoites', { p_de: q.de, p_ate: q.ate, p_matricula: q.matricula || null });
       case '/api/rd/extra': return rpc('rd_extra_tela');
+      case '/api/rd/viagem': return rpc('rd_lanc_tela', { p_de: q.de || null, p_ate: q.ate || null });
       case '/api/rd/ferias': return rpc('rd_ferias_ver');
       case '/api/rd/faturamento': return rpc('rd_faturamento_ver');
     }
