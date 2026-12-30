@@ -1573,11 +1573,20 @@ PAG.transito = { t: 'Trânsito', s: 'Base Trânsito (reversa) por supervisor', a
   $('#f-area').onchange = $('#f-aging').onchange = ir;
 } };
 
+/* card ao lado da Diferença: falta, sobra (negativa) e saldo de cada status da planilha */
+function cardStatusFs(l) {
+  const t = l.reduce((a, s) => ({ falta: a.falta + s.falta, sobra: a.sobra + s.sobra }), { falta: 0, sobra: 0 });
+  const val = s => [s.falta, -s.sobra, s.falta - s.sobra].map(v => `<span class="num">${moeda(v || 0)}</span>`).join('');
+  return `<div class="kpi fs-status ${estado.xf.status ? 'xf-ativo' : ''}"><div class="fs-l fs-c"><span>Status</span><span>Falta</span><span>Sobra</span><span>Falta − Sobra</span></div>
+    ${l.map(s => `<div class="fs-l" data-xfstatus="${esc(s.k)}" title="${esc(s.k)}: ${num(s.qt)} lançamento(s)"><span>${esc(s.k)}</span>${val(s)}</div>`).join('') || '<div class="vazio">Sem lançamentos.</div>'}
+    <div class="fs-l fs-t"><span>Total geral</span>${val(t)}</div></div>`;
+}
+
 PAG['falta-sobra'] = { t: 'Falta e Sobra', s: 'Discrepâncias por supervisor e carro (BR)', async r(el, arg) {
   const area = arg || '', d = await api('/api/falta-sobra?' + qs({ area }));
   const F = { k: 'falta', n: 'Falta', c: 'var(--s4)' }, S = { k: 'sobra', n: 'Sobra', c: 'var(--s1)' };
   el.innerHTML = `<div class="filtros" style="margin-bottom:12px">${selFiltro('f-area', 'Área', 'Todas', d.areas, area)}<span class="chip">Arquivos: Falta e Sobra.xlsx</span></div>
-    <div class="kpis">${kpi('Lançamentos', num(d.qt), '', { destaque: true })}${kpi('Falta', moeda(d.falta), `${num(d.qt_falta)} lançamento(s)`)}${kpi('Sobra', moeda(d.sobra), `${num(d.qt_sobra)} lançamento(s)`)}${kpi('Diferença', moeda(d.diferenca), 'Falta − Sobra')}</div>
+    <div class="kpis fs-kpis">${kpi('Lançamentos', num(d.qt), '', { destaque: true })}${kpi('Falta', moeda(d.falta), `${num(d.qt_falta)} lançamento(s)`)}${kpi('Sobra', moeda(d.sobra), `${num(d.qt_sobra)} lançamento(s)`)}${kpi('Diferença', moeda(d.diferenca), 'Falta − Sobra')}${cardStatusFs(d.por_status)}</div>
     ${d.sem_supervisor ? `<div class="aviso">${num(d.sem_supervisor)} lançamento(s) sem supervisor: o BR não está na base Supervisor x BR.</div>` : ''}
     <div class="grade">
       ${painel('Por supervisor', barrasDuplas(d.por_supervisor, F, S), 'c6')}
@@ -1590,6 +1599,7 @@ PAG['falta-sobra'] = { t: 'Falta e Sobra', s: 'Discrepâncias por supervisor e c
         { k: 'classificacao', t: 'Classificação' }, { k: 'desvio', t: 'Desvio' }, { k: 'status', t: 'Status' }, { k: 'coordenador', t: 'Coordenador/GTV' }], d.linhas), 'c12',
         `<a class="btn sec" href="/api/falta-sobra/exportar?${qs({ area })}">Exportar Excel</a>`)}
     </div>`;
+  el.querySelectorAll('[data-xfstatus]').forEach(i => xfMarcar(i, 'status', i.dataset.xfstatus));
   $('#f-area').onchange = e => { location.hash = 'falta-sobra/' + encodeURIComponent(e.target.value); };
 } };
 /* ------------------------------------------------------------------ roteamento */
