@@ -87,6 +87,17 @@ button, input, select, textarea { font: inherit; }
 .kpis.linha .kpi { padding: 10px 12px; min-width: 0; }
 .kpis.linha .kpi .t, .kpis.linha .kpi .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpis.linha .kpi .v { font-size: clamp(16px, 1.55vw, 24px); white-space: nowrap; }
+/* Falta e Sobra: os 4 cards e, no resto da linha, o quadro por status */
+.fs-kpis { grid-template-columns: repeat(4, minmax(0, 168px)) minmax(410px, 1fr); }
+.fs-kpis .kpi { min-width: 0; } .fs-kpis .kpi .v { font-size: clamp(16px, 1.45vw, 24px); white-space: nowrap; }
+.fs-status { padding: 8px 10px; align-self: start; min-height: 100%; }
+.fs-l { display: grid; grid-template-columns: minmax(0, 1.1fr) repeat(3, minmax(0, 1fr)); gap: 8px; padding: 3px 6px; font-size: 13px; border-radius: 4px; align-items: baseline; }
+.fs-l > span { text-align: right; white-space: nowrap; } .fs-l > span:first-child { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.fs-c { font-size: 12px; font-weight: 600; color: var(--sub); } .fs-t { font-weight: 700; border-top: 1px solid var(--borda); border-radius: 0; margin-top: 2px; }
+.fs-l.xf:hover { background: #eaf3fa; } .xf-ativo .fs-l.xf-sel { font-weight: 700; }
+@media (max-width: 1240px) { .fs-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } .fs-status { grid-column: 1 / -1; } }
+@media (max-width: 760px) { .fs-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fs-l { font-size: 12px; gap: 5px; padding: 3px 0; } .fs-c { font-size: 11px; } }
+@media (max-width: 420px) { .fs-l { font-size: 11px; grid-template-columns: minmax(0, .9fr) repeat(3, minmax(0, 1fr)); } }
 .kpis.compacta .kpi { padding: 8px 10px; }
 .kpis.compacta .kpi .t { font-size: 11px; }
 .kpis.compacta .kpi .v { font-size: clamp(15px, 1.35vw, 21px); }
