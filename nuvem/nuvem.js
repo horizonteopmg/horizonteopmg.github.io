@@ -285,12 +285,15 @@ const nuvem = (() => {
     const areas = areasDe(ls);
     if (q.area) ls = ls.filter(l => l.area === q.area);
     const fs = g => ({ falta: soma(g.filter(l => l.tipo === 'FALTA'), l => l.valor), sobra: soma(g.filter(l => l.tipo === 'SOBRA'), l => l.valor) });
-    const base = ls;
-    return cruzar(q, { supervisor: l => (l.equipes || []).length ? l.equipes : 'Sem supervisor', area: l => ou(l.area, 'Sem área'), carro: l => ou(l.carro), cidade: l => ou(l.cidade, 'Sem cidade') },
-      { supervisor: ['por_supervisor'], area: ['por_area'], carro: ['por_carro'], cidade: ['por_cidade'] }, passa => { const ls = base.filter(passa), t = fs(ls); return { ...t, diferenca: t.falta - t.sobra,
+    const base = ls, nomes = {};                       // status escrito com maiúscula ou espaço diferente conta como o mesmo
+    const status = l => { const s = String(l.status || '').trim().replace(/\s+/g, ' '); return s ? (nomes[normalizar(s)] ||= s) : 'Sem status'; };
+    base.forEach(status);
+    return cruzar(q, { status, supervisor: l => (l.equipes || []).length ? l.equipes : 'Sem supervisor', area: l => ou(l.area, 'Sem área'), carro: l => ou(l.carro), cidade: l => ou(l.cidade, 'Sem cidade') },
+      { status: ['por_status'], supervisor: ['por_supervisor'], area: ['por_area'], carro: ['por_carro'], cidade: ['por_cidade'] }, passa => { const ls = base.filter(passa), t = fs(ls); return { ...t, diferenca: t.falta - t.sobra,
       qt: ls.length, qt_falta: ls.filter(l => l.tipo === 'FALTA').length, qt_sobra: ls.filter(l => l.tipo === 'SOBRA').length, areas,
       sem_supervisor: ls.filter(l => !(l.equipes || []).length).length, por_supervisor: porSupervisor(ls, eq, fs),
       por_area: ordena([...porGrupo(ls, l => l.area)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
+      por_status: [...porGrupo(ls, status)].map(([k, g]) => ({ k, qt: g.length, ...fs(g) })).sort((a, b) => (a.k === 'Sem status') - (b.k === 'Sem status') || cmp(a.k, b.k)),
       por_carro: ordena([...porGrupo(ls, l => l.carro)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
       por_cidade: ordena([...porGrupo(ls, l => l.cidade)].map(([k, g]) => ({ k, ...fs(g) })), 'falta'),
       linhas: ls.map(l => ({ ...l, supervisor: (l.equipes || []).join(', '), data: fmtD(l.data) })) }; });
